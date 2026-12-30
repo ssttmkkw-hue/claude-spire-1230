@@ -15,7 +15,20 @@ export async function serve(root) {
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
-export async function launch() {
+// 被信号终止时也要走退出流程，否则会留下没人管的 Chrome。
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(130));
+
+/** 机器繁忙、线程配额用尽时 Chrome 会启动失败，隔一会儿再试。 */
+export async function launch(tries = 5) {
+  for (;;) {
+    try { return await start(); } catch (e) {
+      if (!--tries) throw e;
+      await new Promise(r => setTimeout(r, 5000));
+    }
+  }
+}
+
+async function start() {
   const dir = await mkdtemp(join(tmpdir(), 'fengji-'));
   const proc = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0', '--no-first-run', '--disable-background-networking', '--force-device-scale-factor=1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   process.on('exit', () => proc.kill());
@@ -57,10 +70,11 @@ export async function launch() {
     page.goto = async url => { await cmd('Page.navigate', { url }); await page.wait('document.querySelector("#app .screen")'); };
     page.reload = async () => { await page.eval('window.__old = 1'); await cmd('Page.reload'); await page.wait('!window.__old && document.querySelector("#app .screen")'); };
     page.wait = async (expr, ms = 30000) => {
+      // 虚拟机被快照暂停时墙钟会突然跳走，所以还要求真的轮询过足够多次，才算超时。
       const end = Date.now() + ms;
-      for (;;) {
+      for (let n = 0; ; n++) {
         try { if (await page.eval(`!!(${expr})`)) return; } catch { /* 页面切换中 */ }
-        if (Date.now() > end) throw new Error(`等待超时：${expr}`);
+        if (Date.now() > end && n > ms / 100) throw new Error(`等待超时：${expr}`);
         await page.sleep(25);
       }
     };
