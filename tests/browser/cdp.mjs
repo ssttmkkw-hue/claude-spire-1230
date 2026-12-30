@@ -124,6 +124,6 @@ async function start() {
   const alive = await Promise.race([page.cmd('Page.navigate', { url: 'data:text/html,ok' }).then(() => page.eval('document.readyState')).then(() => true, () => false), new Promise(r => setTimeout(r, 15000, false))]);
   if (!alive) { sock.close(); proc.kill('SIGKILL'); throw new Error('浏览器启动后没有反应'); }
   page.open = open;
-  page.close = async () => { sock.close(); const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); };
+  page.close = async () => { sock.close(); const gone = new Promise(r => (proc.exitCode !== null || proc.signalCode ? r() : proc.on('exit', r))), hard = setTimeout(() => proc.kill('SIGKILL'), 5000); proc.kill(); await gone; clearTimeout(hard); await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); };
   return page;
 }
