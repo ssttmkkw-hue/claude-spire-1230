@@ -135,14 +135,14 @@ export function decide(run, policy = 'plan') {
     case 'reward': {
       const r = run.reward;
       if (r.potion && run.potions.includes(null)) return { type: 'takePotion' };
+      if (r.cards) {
+        const ranked = r.cards.map((c, i) => [score(c) - run.deck.filter(d => d.id === c.id).length * 1.5, i]).sort((a, b) => b[0] - a[0]);
+        return ranked[0][0] >= (run.deck.length > 17 ? 6 : 4) ? { type: 'takeCard', index: ranked[0][1] } : { type: 'skipCard' };
+      }
       if (r.relics.length) {
         const order = ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'];
         const i = r.relics.map((id, k) => [order.indexOf(id), k]).sort((a, b) => a[0] - b[0])[0][1];
         return { type: 'takeRelic', index: i };
-      }
-      if (r.cards) {
-        const ranked = r.cards.map((c, i) => [score(c) - run.deck.filter(d => d.id === c.id).length * 1.5, i]).sort((a, b) => b[0] - a[0]);
-        return ranked[0][0] >= (run.deck.length > 17 ? 6 : 4) ? { type: 'takeCard', index: ranked[0][1] } : { type: 'skipCard' };
       }
       return { type: 'leaveReward' };
     }

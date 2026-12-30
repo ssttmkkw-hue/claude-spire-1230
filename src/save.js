@@ -1,17 +1,12 @@
 // 可续存档：单槽、带版本号，写后回读。旧版本逐级迁移再校验。偏好设置独立保存。
-import { CARDS, CHARACTERS } from './data/cards.js';
-import { RELICS } from './data/relics.js';
-import { POTIONS } from './data/potions.js';
-import { ENEMIES, movesOf } from './data/enemies.js';
-import { CHARTERS } from './data/acts.js';
-import { EVENTS, EVENT_LIST } from './data/events.js';
-import { SAVE_VERSION } from './core/run.js';
-import { STREAMS } from './core/rng.js';
-import { nodeById } from './core/map.js';
+// 写入前先核对原有内容，已被别的页面改过就拒写，避免旧页面盖掉新进度。
+import { EVENT_LIST } from './data/events.js';
+import { act, SAVE_VERSION } from './core/run.js';
+import { validateRun } from './validate.js';
 
 const RUN_KEY = 'fengji.run';
+const BROKEN_KEY = 'fengji.broken';
 const PREF_KEY = 'fengji.prefs';
-const PHASES = ['charter', 'delivery', 'map', 'combat', 'reward', 'shop', 'event', 'rest', 'interlude', 'over'];
 
 const UPGRADES = {
   /** 第 1 版补齐海图、委托与遭遇字段。原来的海图与战斗照旧，本幕不再补发委托。 */
@@ -37,6 +32,21 @@ const UPGRADES = {
     next.combat.n.blooms = 0;
     Object.assign(next.combat.t, { poisons: 0, blooms: 0 });
   },
+  /** 第 3 版把净生命变化记成了失血，也没有按牌记收信。强制续选改存完整的选牌快照。 */
+  3(next) {
+    next.stats.received = {};
+    for (const p of next.path) if ('lost' in p) { p.net = -p.lost; delete p.lost; }
+    if (next.phase === 'over') for (const k of ['combat', 'reward', 'shop', 'event', 'rest', 'interlude']) next[k] = null;
+    const c = next.combat;
+    if (!c) return;
+    Object.assign(c.n, { taken: Math.max(0, (next.path.at(-1).hp ?? next.hp) - next.hp), healed: 0 });
+    if (!c.pending) return;
+    const { action } = c.pending;
+    c.pending = null;
+    c.phase = 'player';
+    const again = act(next, action);
+    Object.assign(next, { combat: again.run.combat });
+  },
 };
 
 /** 从旧版本逐级补齐到当前版本。不改传入的对象。 */
@@ -47,79 +57,67 @@ export function migrateRun(run) {
   return next;
 }
 
-/** 返回损坏原因，正常返回 null。 */
-export function validateRun(run) {
-  try {
-    if (run.v !== SAVE_VERSION) return `存档版本 ${run.v} 无法读取`;
-    const int = n => Number.isInteger(n) && n >= 0;
-    if (!PHASES.includes(run.phase)) return '航程阶段无效';
-    if (![run.hp, run.maxHp, run.gold, run.rev, run.nextUid].every(int) || run.hp > run.maxHp) return '数值越界';
-    if (!(run.act >= 1 && run.act <= 3) || !STREAMS.every(s => int(run.rng[s]))) return '航线数据无效';
-    if (run.at && !nodeById(run.map, run.at)) return '所在节点不存在';
-    if (!Object.hasOwn(CHARACTERS, run.char)) return '送信人无效';
-    const who = CHARACTERS[run.char], mine = c => CARDS[c.id] && [run.char, 'shared'].includes(CARDS[c.id].pool);
-    if (!run.deck.length || !run.deck.every(c => CARDS[c.id])) return '牌组含未知卡牌';
-    if (!run.deck.every(c => mine(c) && CARDS[c.id].rarity !== 'temp')) return '牌组混入了别人的牌';
-    if (!run.relics.every(r => RELICS[r.id])) return '遗物无效';
-    if (!run.potions.every(p => p === null || POTIONS[p])) return '药水无效';
-    if (['combat', 'reward', 'shop', 'event', 'rest', 'interlude'].includes(run.phase) && !run[run.phase]) return '节点数据缺失';
-    if (!run.map.nodes.length || !Array.isArray(run.enc.queue) || !run.events.every(id => EVENTS[id])) return '航线数据无效';
-    if (run.charter && !(CHARTERS[run.charter.kind] && ['open', 'ready', 'done', 'missed'].includes(run.charter.state))) return '委托无效';
-    if (run.phase === 'delivery' && !run.charter) return '节点数据缺失';
-    if (run.event && !EVENTS[run.event.id]) return '事件无效';
-    if (run.combat) {
-      const c = run.combat;
-      const cards = [...c.hand, ...c.draw, ...c.discard, ...c.exhaust, ...c.limbo, ...(c.envelope ? [c.envelope] : [])];
-      if (!cards.every(k => CARDS[k.id])) return '战斗牌区含未知卡牌';
-      if (![...cards, ...c.powers].every(mine)) return '战斗牌区混入了别人的牌';
-      if (!int(c.color) || !int(c.buds) || c.color > who.colorCap || c.buds > who.budCap || !int(c.energy)) return '数值越界';
-      if ((c.phase === 'choice') !== !!c.pending) return '选牌状态无效';
-      if (c.pending) {
-        const at = uid => cards.some(k => k.uid === uid);
-        if (!c.hand.some(k => k.uid === c.pending.action.uid) || !c.pending.hand.length || !c.pending.hand.every(k => at(k.uid) && mine(k))) return '选牌状态无效';
-      }
-      const ids = [...cards, ...c.powers].map(k => k.uid);
-      if (new Set(ids).size !== ids.length) return '同一张牌出现在两个牌区';
-      if (!c.enemies.every(e => ENEMIES[e.id] && (!e.phase || ENEMIES[e.id].phase) && movesOf(e)[e.move])) return '敌人数据无效';
-    }
-    return null;
-  } catch {
-    return '存档结构不完整';
-  }
-}
+export { validateRun };
+
+const read = text => { try { return JSON.parse(text)?.run ?? null; } catch { return null; } };
 
 export class Store {
   constructor(storage) {
     this.storage = storage;
     this.ok = true;
+    this.base = null; // 本页面最后一次读入或写成功的存档原文
   }
 
+  raw() { try { return this.storage.getItem(RUN_KEY); } catch { this.ok = false; return this.base; } }
+
+  /**
+   * 存档是否已被别的页面改过。返回 null，或 { kind, run }：
+   * cleared 已清除，other 换成了另一段航程，over 这段航程已经结算，newer 同一段航程有了别的进度。
+   */
+  conflict(run = read(this.base)) {
+    const text = this.raw();
+    if (text === this.base) return null;
+    if (!text) return { kind: 'cleared', run: null };
+    const now = read(text);
+    return { kind: now?.runId !== run?.runId ? 'other' : now?.result ? 'over' : 'newer', run: now };
+  }
+
+  /** 以读到的内容为准继续。之后只有它未被别人改动时才允许写入。 */
+  adopt(loaded) { this.base = loaded?.text ?? null; }
+
+  /** 写入并回读。被别的页面抢先时返回 false，且 this.blocked 说明原因，原内容保持不动。 */
   save(run, meta = {}) {
+    this.blocked = this.conflict(run);
+    if (this.blocked) return false;
     try {
       const text = JSON.stringify({ v: SAVE_VERSION, meta, run });
       this.storage.setItem(RUN_KEY, text);
       this.ok = this.storage.getItem(RUN_KEY) === text;
+      if (this.ok) this.base = text;
     } catch {
       this.ok = false;
     }
     return this.ok;
   }
 
-  /** { run, meta } | { error } | null（没有存档）。损坏的原文留在原处，直到玩家重新出发。 */
+  /** { run, meta, text } | { error, text } | null（没有存档）。损坏的原文留在原处，直到玩家重新出发。 */
   load() {
     let text;
     try { text = this.storage.getItem(RUN_KEY); } catch { this.ok = false; return null; }
     if (!text) return null;
     try {
       const data = JSON.parse(text);
-      const run = migrateRun(data.run), error = validateRun(run);
-      return error ? { error } : { run, meta: data.meta || {}, migrated: run !== data.run };
+      const run = migrateRun(data.run), error = validateRun(run), ms = Number(data.meta?.ms);
+      return error ? { error, text } : { run, meta: { ms: ms > 0 ? ms : 0 }, migrated: run !== data.run, text };
     } catch {
-      return { error: '存档内容无法解析' };
+      return { error: '存档内容无法解析', text };
     }
   }
 
-  clear() { try { this.storage.removeItem(RUN_KEY); } catch { this.ok = false; } }
+  /** 重新出发前把读不出来的原文另存一份。 */
+  keepBroken(text) { try { this.storage.setItem(BROKEN_KEY, text); } catch { /* 空间不足时只能放弃备份 */ } }
+
+  clear() { try { this.storage.removeItem(RUN_KEY); this.base = null; } catch { this.ok = false; } }
 
   prefs() {
     try { return { calm: false, helped: false, ...JSON.parse(this.storage.getItem(PREF_KEY) || '{}') }; } catch { return { calm: false, helped: false }; }

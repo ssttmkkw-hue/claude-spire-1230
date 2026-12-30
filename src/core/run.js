@@ -9,7 +9,7 @@ import { Battle, ChoiceNeeded, RuleError, LimitError, need, needsTarget } from '
 import { buildMap, nodeById, reachable, routesFrom } from './map.js';
 import { between, choose, createStreams, roll, sample, shuffle, weighted } from './rng.js';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const CARD_PRICE = { common: 42, fine: 68, rare: 105 };
 export const RELIC_PRICE = { common: 118, rare: 162 };
 export const POTION_PRICE = 38;
@@ -27,7 +27,7 @@ export function newRun({ seed, char = 'lan', runId = 'run' }) {
     rng: createStreams(seed), map: null, path: [],
     charter: null, enc: null, events: [], lastLog: [],
     combat: null, reward: null, shop: null, event: null, rest: null, interlude: null,
-    stats: { plays: 0, mails: 0, receives: 0, mailed: {}, damage: {}, lastHit: null, wins: 0, memories: [], picks: [], charters: [] },
+    stats: { plays: 0, mails: 0, receives: 0, mailed: {}, received: {}, damage: {}, lastHit: null, wins: 0, memories: [], picks: [], charters: [] },
   };
   for (const id of who.deck) addCard(run, id);
   openAct(run);
@@ -49,8 +49,9 @@ export function act(run, action) {
   const next = structuredClone(run);
   const ev = [];
   try {
-    const fn = HANDLERS[action.type];
+    const fn = Object.hasOwn(HANDLERS, action.type) && HANDLERS[action.type];
     need(fn, '不认识的操作');
+    checkShape(action);
     need(!next.result, '这一程已经结束');
     need(!next.combat?.pending || ['choose', 'abandon'].includes(action.type), '先选好要弃的牌');
     fn(next, action, ev);
@@ -59,7 +60,7 @@ export function act(run, action) {
       // 牌已抽给玩家看，但能量、牌堆和随机游标都还停在操作前。选完后用同一起点整步重算。
       const held = structuredClone(run), card = held.combat.hand.find(k => k.uid === action.uid);
       const target = needsTarget(CARDS[card.id]) ? action.target : null;
-      held.combat.pending = { action: { type: 'play', uid: action.uid, target }, hand: e.cards, energy: e.energy };
+      held.combat.pending = { action: { type: 'play', uid: action.uid, target }, ...e.shown };
       held.combat.phase = 'choice';
       held.rev++;
       return { ok: true, run: held, ev: [] };
@@ -70,6 +71,15 @@ export function act(run, action) {
   next.rev++;
   return { ok: true, run: next, ev };
 }
+
+/** 动作参数只收整数编号与已知选项名，类型不对的一律在动手前拒绝。 */
+const INTS = ['uid', 'target', 'slot', 'index', 'potion'];
+function checkShape(a) {
+  for (const k of INTS) need(a[k] === undefined || a[k] === null || Number.isInteger(a[k]), '操作参数无效');
+  need(a.uids === undefined || (Array.isArray(a.uids) && a.uids.every(Number.isInteger)), '操作参数无效');
+}
+/** 按下标取一项，越界返回 undefined。 */
+const nth = (list, i) => (Number.isInteger(i) ? list[i] : undefined);
 
 /* ---------- 牌组与库存 ---------- */
 
@@ -256,7 +266,8 @@ function settleBattle(run) {
   const last = run.path.at(-1);
   last.turns = c.turn;
   last.receives = c.n.receives;
-  last.lost = last.hp - run.hp;
+  // 实际受伤、战斗内治疗、战后治疗分开记，净变化另列，互不抵消。
+  Object.assign(last, { taken: c.n.taken, healed: c.n.healed, mended: 0, end: run.hp, net: run.hp - last.hp });
   run.lastLog = c.log.slice(-60);
   run.combat = null;
   if (c.result === 'lose') { finish(run, 'lose'); return; }
@@ -265,6 +276,7 @@ function settleBattle(run) {
   if (c.n.receives >= 3 && run.relics.some(r => r.id === 'amberpost')) {
     const n = Math.min(5, run.maxHp - run.hp);
     run.hp += n;
+    last.mended += n;
     run.lastLog.push({ turn: c.turn, text: `“琥珀邮筒”触发，回复 ${n} 生命` });
   }
   if (c.kind === 'boss' && run.act === 3) { finish(run, 'win'); return; }
@@ -276,6 +288,7 @@ function settleBattle(run) {
 function finish(run, result) {
   run.result = result;
   run.phase = 'over';
+  for (const k of ['combat', 'reward', 'shop', 'event', 'rest', 'interlude']) run[k] = null;
 }
 
 function buildReward(run, kind) {
@@ -328,8 +341,12 @@ export function sleepBase(run) {
 }
 export const sleepAmount = run => Math.min(sleepBase(run), run.maxHp - run.hp);
 
-function chosen(run, uids, mode) {
-  need(uids.length && new Set(uids).size === uids.length, '请先选牌');
+/** 所有选牌动作的唯一校验：数量、互不重复、都在牌组里、符合用途。通过后才允许改动状态。 */
+function chosen(run, uids, mode, min = 1, max = min) {
+  need(uids.length, '请先选牌');
+  need(new Set(uids).size === uids.length, '不能重复选择同一张牌');
+  need(uids.length >= min && uids.length <= max, `请选 ${min === max ? min : `${min} 至 ${max}`} 张牌`);
+  if (mode === 'remove') need(run.deck.length - uids.length >= MIN_DECK, `牌组至少保留 ${MIN_DECK} 张`);
   return uids.map(uid => {
     const card = deckCard(run, uid), why = pickReason(mode, card, run);
     need(!why, why);
@@ -344,20 +361,14 @@ function helpers(run) {
     samplePotions: (stream, n) => sample(run, stream, POTION_LIST, n).map(p => p.id),
     sampleRelic: (stream, rarity) => pickRelic(run, stream, rarity),
     sampleCard: (stream, rarity) => choose(run, stream, pool(run.char, rarity)).id,
-    transform: (uid, mode, upgrade) => transformCard(run, uid, mode, upgrade),
-    /** 逐张核验后再改动，返回牌名。 */
-    upgrade: (uids, mode) => chosen(run, uids, mode).map(c => { c.up = true; return CARDS[c.id].name; }),
-    remove: (uids, min, max) => {
-      const list = chosen(run, uids, 'remove');
-      need(list.length >= min && list.length <= max, `请选 ${min === max ? min : `${min} 至 ${max}`} 张牌`);
-      need(run.deck.length - list.length >= MIN_DECK, `牌组至少保留 ${MIN_DECK} 张`);
-      run.deck = run.deck.filter(c => !list.includes(c));
-      return list.map(c => CARDS[c.id].name);
-    },
-    copy: uid => { const [c] = chosen(run, [uid], 'copy'); addCard(run, c.id, c.up); return CARDS[c.id].name; },
+    transform: ([c], mode, upgrade) => transformCard(run, c.uid, mode, upgrade),
+    /** 以下三项收到的都是已经核验过的牌，返回牌名。 */
+    upgrade: cards => cards.map(c => { c.up = true; return CARDS[c.id].name; }),
+    remove: cards => { run.deck = run.deck.filter(c => !cards.includes(c)); return cards.map(c => CARDS[c.id].name); },
+    copy: ([c]) => { addCard(run, c.id, c.up); return CARDS[c.id].name; },
     addCard: (id, up) => addCard(run, id, up),
     takePotion: slot => {
-      const id = run.potions[slot];
+      const id = nth(run.potions, slot);
       need(id, '请先选一瓶药水');
       run.potions[slot] = null;
       return id;
@@ -380,8 +391,12 @@ function helpers(run) {
 /** 事件选项当前不可选的原因。 */
 export const optionBlocked = (run, opt) => opt.blocked?.(run, helpers(run), run.event.roll) || null;
 
+/** 首领奖励分两步：先定稀有牌，再看航标对新牌组的影响。 */
+const needCardFirst = r => need(r.kind !== 'boss' || !r.cards, '先决定要不要这张稀有牌');
+
 const inPhase = (run, phase) => need(run.phase === phase, '现在不能这样做');
 
+const PICK_MODES = ['upgrade', 'upgradeBasic', 'remove', 'copy', 'transform', 'transformBasic'];
 const HANDLERS = {
   charter(run, a) {
     inPhase(run, 'charter');
@@ -422,7 +437,7 @@ const HANDLERS = {
   endTurn(run, a, ev) { battle(run, ev).endTurn(); settleBattle(run); },
   potion(run, a, ev) { battle(run, ev).potion(a.slot, a.target); settleBattle(run); },
   dropPotion(run, a) {
-    need(run.potions[a.slot], '这个药水槽是空的');
+    need(nth(run.potions, a.slot), '这个药水槽是空的');
     run.potions[a.slot] = null;
   },
 
@@ -430,7 +445,7 @@ const HANDLERS = {
     inPhase(run, 'reward');
     const r = run.reward;
     need(r.cards, '牌奖已经处理过了');
-    const card = r.cards[a.index];
+    const card = nth(r.cards, a.index);
     need(card, '没有这张牌');
     addCard(run, card.id, card.up);
     run.stats.picks.push(card.id);
@@ -445,11 +460,19 @@ const HANDLERS = {
   },
   takeRelic(run, a) {
     inPhase(run, 'reward');
-    const id = run.reward.relics[a.index];
+    needCardFirst(run.reward);
+    const id = nth(run.reward.relics, a.index);
     need(id, '没有这件遗物');
     run.relics.push({ id });
     run.reward.relics = [];
     run.reward.relicDone = id;
+  },
+  skipRelic(run) {
+    inPhase(run, 'reward');
+    needCardFirst(run.reward);
+    need(run.reward.relics.length, '遗物已经处理过了');
+    run.reward.relics = [];
+    run.reward.relicDone = 'skip';
   },
   takePotion(run, a) {
     inPhase(run, 'reward');
@@ -462,9 +485,11 @@ const HANDLERS = {
     inPhase(run, 'reward');
     const boss = run.reward.kind === 'boss';
     run.reward = null;
+    const fight = run.path.at(-1);
     if (!boss) { run.phase = 'map'; return; }
     const healed = Math.ceil(((run.maxHp - run.hp) * 40) / 100);
     run.hp += healed;
+    fight.mended += healed;
     run.interlude = { from: run.act, healed };
     run.act++;
     openAct(run);
@@ -474,7 +499,7 @@ const HANDLERS = {
 
   buyCard(run, a) {
     inPhase(run, 'shop');
-    const item = run.shop.cards[a.index];
+    const item = nth(run.shop.cards, a.index);
     need(item && !item.sold, '已经售出');
     pay(run, item.price);
     item.sold = true;
@@ -482,7 +507,7 @@ const HANDLERS = {
   },
   buyRelic(run, a) {
     inPhase(run, 'shop');
-    const item = run.shop.relics[a.index];
+    const item = nth(run.shop.relics, a.index);
     need(item && !item.sold, '已经售罄');
     pay(run, item.price);
     item.sold = true;
@@ -490,7 +515,7 @@ const HANDLERS = {
   },
   buyPotion(run, a) {
     inPhase(run, 'shop');
-    const item = run.shop.potions[a.index];
+    const item = nth(run.shop.potions, a.index);
     need(item && !item.sold, '已经售出');
     pay(run, item.price);
     addPotion(run, item.id, a.slot);
@@ -499,9 +524,7 @@ const HANDLERS = {
   removeCard(run, a) {
     inPhase(run, 'shop');
     need(!run.shop.removed, '这家店已经帮你删过一张牌了');
-    const card = deckCard(run, a.uid);
-    const why = pickReason('remove', card, run);
-    need(!why, why);
+    const [card] = chosen(run, [a.uid], 'remove');
     pay(run, removePrice(run));
     run.deck.splice(run.deck.indexOf(card), 1);
     run.removals++;
@@ -520,8 +543,7 @@ const HANDLERS = {
   forge(run, a) {
     inPhase(run, 'rest');
     need(!run.rest.done, '已经休息过了');
-    const card = deckCard(run, a.uid);
-    need(canUpgrade(card), '这张牌已经升级过了');
+    const [card] = chosen(run, [a.uid], 'upgrade');
     card.up = true;
     run.rest.done = { type: 'forge', id: card.id };
   },
@@ -539,13 +561,17 @@ const HANDLERS = {
     need(opt, '没有这个选项');
     const why = optionBlocked(run, opt);
     need(!why, why);
-    const out = opt.apply(run, helpers(run), run.event.roll, a);
+    // 选牌类选项先按张数与用途统一核验，再付代价。不需要选牌的选项不接受牌号。
+    const picks = a.uids || (a.uid === undefined || a.uid === null ? [] : [a.uid]);
+    need(a.uids === undefined || a.uid === undefined, '操作参数无效');
+    const cards = PICK_MODES.includes(opt.pick) ? chosen(run, picks, opt.pick, ...(opt.count?.(run) || [1, 1])) : (need(!picks.length, '这个选项不需要选牌'), []);
+    const out = opt.apply(run, helpers(run), run.event.roll, { cards, slot: a.slot, potion: a.potion });
     run.event.echo = out.echo;
     run.stats.memories.push({ act: run.act, text: out.memory });
   },
   leaveEvent(run) { inPhase(run, 'event'); run.event = null; run.phase = 'map'; },
   abandon(run) {
-    run.combat = null;
+    if (run.combat) run.lastLog = run.combat.log.slice(-60);
     run.stats.abandoned = true;
     finish(run, 'lose');
   },

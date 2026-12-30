@@ -14,7 +14,9 @@ export const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)}
 export const $ = (q, root = document) => root.querySelector(q);
 export const $$ = (q, root = document) => [...root.querySelectorAll(q)];
 
-const STARS = { basic: '邮局章', common: '★', fine: '★★', rare: '★★★', temp: '临时' };
+/** 稀有度：一至三枚打孔星，基础牌盖邮局章。文字始终并列，不只靠图形区分。 */
+const HOLES = { common: 1, fine: 2, rare: 3 };
+const rarityMark = r => (r === 'basic' ? '<i class="office"></i>' : '<i class="hole"></i>'.repeat(HOLES[r] || 0));
 export const cardName = c => `${CARDS[c.id].name}${c.up ? '（已升级）' : ''}`;
 
 export const textHtml = parts => parts.map(p => {
@@ -31,18 +33,18 @@ export function cardFace(card, live = null) {
   const cost = live ? cardCost(card) : base;
   const text = describe(card.id, card.up, live && live.for ? live.for(card) : live);
   const size = plainText(text).length; // 长牌文让出一点插画高度
-  return `<span class="cost${cost < base ? ' cut' : ''}">${cost}</span>
+  return `<span class="paper"></span><span class="cost${cost < base ? ' cut' : ''}">${cost}${cost < base ? `<s>${base}</s>` : ''}</span>
   <span class="cname">${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}</span>
   <span class="cart">${cardArt(card.id)}</span>
-  <span class="ctext${size > 31 ? ' long longer' : size > 26 ? ' long' : ''}">${textHtml(text)}</span>
-  <span class="cmeta"><em>${TYPE[def.type]}</em><em>${RARITY[def.rarity]}${['basic', 'temp'].includes(def.rarity) ? '' : ` ${STARS[def.rarity]}`}</em></span>
+  <span class="ctext${size > 44 ? ' mid long longer' : size > 34 ? ' mid long' : size > 24 ? ' mid' : ''}">${textHtml(text)}</span>
+  <span class="cmeta"><em>${TYPE[def.type]}</em><em>${RARITY[def.rarity]}${rarityMark(def.rarity)}</em></span>
   ${card.letter ? `<span class="stamp">来信${card.discount ? '·减 1 费' : ''}</span>` : ''}`;
 }
 export function cardLabel(card, live) {
   const def = CARDS[card.id];
   return `${cardName(card)}，${live ? cardCost(card) : val(def.cost, card.up)} 费${TYPE[def.type]}，${plainText(describe(card.id, card.up, live && live.for ? live.for(card) : live))}${card.letter ? '来信' : ''}`;
 }
-export const cardClass = card => `card t-${CARDS[card.id].type} r-${CARDS[card.id].rarity}`;
+export const cardClass = card => `card t-${CARDS[card.id].type} r-${CARDS[card.id].rarity}${card.up ? ' up' : ''}`;
 /** attrs 为空时渲染成静态牌。 */
 export function cardHtml(card, attrs = '', { disabled = null, extra = '' } = {}) {
   const tag = attrs ? 'button' : 'div';
@@ -102,5 +104,7 @@ export const keywordsOf = card => {
   const t = plainText(describe(card.id, card.up)) + (card.letter ? '来信' : '');
   return Object.keys(GLOSSARY).filter(k => t.includes(k));
 };
-export const sortDeck = list => [...list].sort((a, b) => a.id.localeCompare(b.id) || b.up - a.up || a.uid - b.uid);
+const byName = new Intl.Collator('zh-Hans-CN');
+/** 按中文牌名排列，同名时已升级的在前，再按编号。 */
+export const sortDeck = list => [...list].sort((a, b) => byName.compare(CARDS[a.id].name, CARDS[b.id].name) || b.up - a.up || a.uid - b.uid);
 export { CARDS, RELICS, POTIONS, POOL, ACTS };

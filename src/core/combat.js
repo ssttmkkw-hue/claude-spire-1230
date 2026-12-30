@@ -15,7 +15,8 @@ export const gustLoss = turn => (turn >= PLAYER_GUST_TURN ? 2 * (turn - PLAYER_G
 export class RuleError extends Error {}
 /** 牌面要求看过抽牌再选。调用方据此保留操作前状态，等玩家选完后整步重算。 */
 export class ChoiceNeeded extends Error {
-  constructor(cards, energy) { super('需要选牌'); this.cards = cards; this.energy = energy; }
+  /** shown 为选牌那一刻的完整展示快照，抽牌堆按编号排列，不含真实顺序。 */
+  constructor(shown) { super('需要选牌'); this.shown = shown; }
 }
 /** 触发链超限，本次动作整体回滚。 */
 export class LimitError extends Error {}
@@ -69,7 +70,7 @@ export class Battle {
         uid: run.nextUid++, id, hp: ENEMIES[id].hp, maxHp: ENEMIES[id].hp,
         block: 0, str: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0, move: 0, phase: 0, pending: false,
       })),
-      t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0, letters: 0, blooms: 0 },
+      t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0, letters: 0, blooms: 0, taken: 0, healed: 0 },
       next: { energy: 0, draw: 0 }, log: [],
     };
     const x = new Battle(run, { ev });
@@ -110,6 +111,7 @@ export class Battle {
       c.n.receives++;
       c.t.received++;
       run.stats.receives++;
+      run.stats.received[card.id] = (run.stats.received[card.id] || 0) + 1;
       card.letter = true;
       card.discount = c.n.receives % 2 === 0 ? 1 : 0;
       c.hand.push(card);
@@ -258,8 +260,7 @@ export class Battle {
       if (e.poison > 0) {
         const n = e.poison;
         e.poison--;
-        this.log(`${def.name}因中毒失去 ${n} 生命`);
-        this.hurt(e, n, { direct: true });
+        this.log(`${def.name}因中毒失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
         this.checkDeaths();
         if (this.over) return;
         if (e.hp <= 0) continue;
@@ -403,7 +404,7 @@ export class Battle {
       this.toDiscard++;
       return;
     }
-    if (this.pick === null) throw new ChoiceNeeded(c.hand.map(k => ({ ...k })), c.energy);
+    if (this.pick === null) throw new ChoiceNeeded(this.shown());
     const i = c.hand.findIndex(k => k.uid === this.pick);
     need(i >= 0, '这张牌不在可选范围里');
     const [card] = c.hand.splice(i, 1);
@@ -411,6 +412,11 @@ export class Battle {
     c.discard.push(card);
     this.push({ t: 'discard', uid: card.uid });
     this.log(`弃掉“${this.nameOf(card)}”`);
+  }
+
+  shown() {
+    const { c } = this, pile = list => list.map(k => ({ ...k })).sort((a, b) => a.uid - b.uid);
+    return { hand: c.hand.map(k => ({ ...k })), energy: c.energy, color: c.color, buds: c.buds, plays: c.t.plays, draw: pile(c.draw), discard: pile(c.discard), exhaust: pile(c.exhaust) };
   }
 
   promise(key, n, text) {
@@ -431,16 +437,16 @@ export class Battle {
     const { p } = this;
     for (const e of targets) {
       const dmg = attackDamage(base + p.str, p.weak > 0, e.vuln > 0);
-      const lost = this.hurt(e, dmg);
-      this.log(`击中${ENEMIES[e.id].name}，造成 ${dmg} 伤害${dmg > lost ? `，格挡吸收 ${dmg - lost}` : ''}`);
+      const h = this.hurt(e, dmg);
+      this.log(`击中${ENEMIES[e.id].name}，${hitText(h)}`);
     }
     this.checkDeaths();
   }
 
+  /** 返回本次的 dmg 原始伤害、absorbed 格挡吸收、lost 实际失血、over 过量伤害。 */
   hurt(e, dmg, { direct = false } = {}) {
-    const absorbed = direct ? 0 : Math.min(e.block, dmg);
+    const h = splitDamage(dmg, direct ? 0 : e.block, e.hp), { absorbed, lost } = h;
     e.block -= absorbed;
-    const lost = Math.min(e.hp, dmg - absorbed);
     e.hp -= lost;
     if (!this.foeTurn) this.c.t.dealt += lost;
     if (ENEMIES[e.id].phase && !e.phase && !e.pending && e.hp > 0 && e.hp <= phaseLine(e)) {
@@ -448,53 +454,51 @@ export class Battle {
       this.push({ t: 'cross', who: e.uid });
       this.log(`${ENEMIES[e.id].name}生命降到一半以下，做完已公开的行动后变招`);
     }
-    this.push({ t: 'hurt', who: e.uid, dmg, absorbed, lost, hp: e.hp, block: e.block, direct });
-    return lost;
+    this.push({ t: 'hurt', who: e.uid, ...h, hp: e.hp, block: e.block, direct });
+    return h;
   }
 
   /** 全体直伤同批记账，再一起处理退场。 */
   directAll(n, label) {
     this.tick();
     for (const e of this.living) {
-      this.log(`${label}使${ENEMIES[e.id].name}失去 ${n} 生命`);
-      this.hurt(e, n, { direct: true });
+      this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
     }
     this.checkDeaths();
   }
 
   directDamage(e, n, label) {
     this.tick();
-    this.log(`${label}使${ENEMIES[e.id].name}失去 ${n} 生命`);
-    this.hurt(e, n, { direct: true });
+    this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
     this.checkDeaths();
   }
 
   hurtPlayer(dmg, source, by) {
-    const { p, run } = this;
-    const absorbed = Math.min(p.block, dmg);
-    p.block -= absorbed;
-    const lost = dmg - absorbed;
-    run.hp = Math.max(0, run.hp - lost);
-    this.record(source, lost, { dmg, absorbed });
-    this.push({ t: 'hurt', who: 'p', by, dmg, absorbed, lost, hp: run.hp, block: p.block });
-    this.log(`${source}攻击 ${dmg}，格挡吸收 ${absorbed}，失去 ${lost} 生命`);
+    const { p, run } = this, h = splitDamage(dmg, p.block, run.hp);
+    p.block -= h.absorbed;
+    run.hp -= h.lost;
+    this.record(source, h);
+    this.push({ t: 'hurt', who: 'p', by, ...h, hp: run.hp, block: p.block });
+    this.log(`${source}攻击，${hitText(h)}`);
   }
 
   loseLife(n, source) {
     this.tick();
-    const { run } = this;
-    run.hp = Math.max(0, run.hp - n);
-    this.record(source, n, { dmg: n, absorbed: 0 });
-    this.push({ t: 'hurt', who: 'p', dmg: n, absorbed: 0, lost: n, hp: run.hp, block: this.p.block, direct: true });
-    this.log(`因${source}失去 ${n} 生命`);
+    const { run } = this, h = splitDamage(n, 0, run.hp);
+    run.hp -= h.lost;
+    this.record(source, h);
+    this.push({ t: 'hurt', who: 'p', ...h, hp: run.hp, block: this.p.block, direct: true, source });
+    this.log(`因${source}失去 ${h.lost} 生命`);
     this.checkDeaths();
   }
 
-  record(source, lost, detail) {
+  /** 失血来源与实际受伤量，全部按真正扣掉的生命计。 */
+  record(source, h) {
     const { stats } = this.run;
-    if (lost <= 0) return;
-    stats.damage[source] = (stats.damage[source] || 0) + lost;
-    stats.lastHit = { source, lost, ...detail, act: this.run.act, floor: this.run.floor, turn: this.c.turn };
+    if (h.lost <= 0) return;
+    this.c.n.taken += h.lost;
+    stats.damage[source] = (stats.damage[source] || 0) + h.lost;
+    stats.lastHit = { source, ...h, act: this.run.act, floor: this.run.floor, turn: this.c.turn };
   }
 
   checkDeaths() {
@@ -592,6 +596,7 @@ export class Battle {
     this.tick();
     const got = Math.min(n, this.run.maxHp - this.run.hp);
     this.run.hp += got;
+    this.c.n.healed += got;
     this.push({ t: 'heal', who: 'p', n: got, hp: this.run.hp });
     this.log(`回复 ${got} 生命`);
   }
@@ -612,7 +617,7 @@ export class Battle {
       if (c.hand.length >= LIMITS.hand) { this.log('手牌已满，停止抽牌'); return; }
       if (this.preview) {
         // 预览只知道会抽到几张，不看牌堆顺序，也不动随机数。
-        if (this.unknown >= c.draw.length + c.discard.length) return;
+        if (this.unknown >= c.draw.length + c.discard.length + this.toDiscard) return; // 待弃的那张也会回到弃牌堆
         this.unknown++;
         c.hand.push({ uid: -this.unknown, id: null });
         continue;
@@ -693,6 +698,13 @@ export class Battle {
   }
 }
 
+/** 一次伤害的四项口径：原始伤害、格挡吸收、实际失血、超出剩余生命的部分。 */
+export function splitDamage(dmg, block, hp) {
+  const absorbed = Math.min(block, dmg), lost = Math.min(hp, dmg - absorbed);
+  return { dmg, absorbed, lost, over: dmg - absorbed - lost };
+}
+const hitText = h => `${h.dmg} 点伤害${h.absorbed ? `，格挡吸收 ${h.absorbed}` : ''}，失去 ${h.lost} 生命${h.over ? `，溢出 ${h.over}` : ''}`;
+
 function clean(card) { delete card.letter; delete card.discount; }
 
 function decayVuln(who) {
@@ -762,7 +774,7 @@ function previewCopy(run) {
   const each = list => list.map(k => ({ ...k }));
   return {
     ...run, relics: each(run.relics), potions: [...run.potions], rng: { ...run.rng },
-    stats: { ...run.stats, damage: {}, mailed: {} },
+    stats: { ...run.stats, damage: {}, mailed: {}, received: {} },
     combat: {
       ...c, player: { ...c.player }, enemies: each(c.enemies), hand: each(c.hand), powers: each(c.powers),
       draw: [...c.draw], discard: [...c.discard], exhaust: [...c.exhaust], limbo: [],
@@ -788,7 +800,7 @@ function finishForecast(x, hpBefore) {
   const foes = {};
   for (const uid of Object.keys(start)) foes[uid] = { hits: [], through: 0, dies: false };
   for (const e of x.ev.slice(from)) {
-    if (e.t === 'hurt' && e.who === 'p' && foes[e.by]) { foes[e.by].hits.push(e.dmg); foes[e.by].through += e.lost; }
+    if (e.t === 'hurt' && e.who === 'p' && foes[e.by]) { foes[e.by].hits.push(e.dmg); foes[e.by].through += e.dmg - e.absorbed; }
     if (e.t === 'die' && foes[e.who]) foes[e.who].dies = true;
   }
   // 下回合开始先结逆风，再结中毒，都绕过格挡，因此与敌方攻击分开列出。

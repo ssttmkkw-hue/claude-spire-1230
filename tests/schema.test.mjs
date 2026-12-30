@@ -11,6 +11,8 @@ import { cardArt } from '../src/art/cards.js';
 import { ACTORS } from '../src/art/actors.js';
 import { potionIcon, relicIcon } from '../src/art/icons.js';
 import { DEFS } from '../src/art/defs.js';
+import { DECKS, harbor, SCENES } from '../src/art/scenes.js';
+import { readFileSync } from 'node:fs';
 
 /** 每种效果允许的字段。值为真表示必填。 */
 const OPS = {
@@ -87,4 +89,39 @@ test('遗物与敌人定义', () => {
   for (const r of RELIC_LIST) assert.ok(RELIC_RARITY[r.rarity] && r.text.length > 6, r.name);
   assert.deepEqual(['start', 'common', 'rare', 'beacon'].map(k => RELIC_LIST.filter(r => r.rarity === k).length), [2, 7, 5, 4]);
   for (const e of Object.values(ENEMIES)) for (const m of [...e.moves, ...(e.phase?.moves || [])]) for (const op of m) assert.ok(op.op === 'charge' || (whole(op.n) && op.n > 0), e.name);
+});
+
+test('场景分层：每层自带渐变，页面内没有重复编号，两种构图都有坐标', () => {
+  const all = [...Object.values(SCENES), ...Object.values(DECKS), ...[0, 1, 2, 3].map(harbor)];
+  for (const html of all) {
+    assert.doesNotMatch(html, /undefined|NaN/);
+    assert.doesNotMatch(html.replace(/src="[^"]*"/g, ''), /\bid="/, '页面内的矢量不得自带编号');
+    for (const [, uri] of html.matchAll(/src="data:image\/svg\+xml,([^"]*)"/g)) {
+      const svg = decodeURIComponent(uri);
+      for (const [, id] of svg.matchAll(/url\(#([\w-]+)\)/g)) assert.equal(svg.split(`id='${id}'`).length, 2, `渐变 ${id}`);
+    }
+    for (const [, style] of html.matchAll(/class="lay (?:far|isle|station|ship)[^>]*style="([^"]*)"/g)) assert.match(style, /--x:.*--px:.*--py:.*--pw:/);
+  }
+  for (const [name, html] of Object.entries(SCENES)) for (const layer of ['far', 'band', 'ground', 'isle']) assert.ok(html.includes(`lay ${layer}`), `第 ${name} 幕缺 ${layer}`);
+  assert.equal(harbor(0).split(' dark"').length - 1, 3); assert.equal(harbor(3).split(' lit"').length - 1, 3);
+});
+
+test('角色与幻兽：部件都有旋转轴，首领两阶段各有专属部件，资源随状态亮起', () => {
+  for (const [id, svg] of Object.entries(ACTORS)) {
+    const parts = [...svg.matchAll(/<g class="a-(?:head|arm|tail|body)"( style="transform-origin:-?\d+px -?\d+px")?/g)];
+    assert.ok(parts.length >= 3 && parts.every(p => p[1]), id); assert.doesNotMatch(svg, /\bid="/);
+  }
+  for (const e of ENEMY_LIST) assert.equal(ACTORS[e.id].includes('class="p1"') && ACTORS[e.id].includes('class="p2"'), !!e.phase, e.name);
+  assert.equal(ACTORS.lan.split('class="hue').length - 1, 8); assert.equal(ACTORS.ling.split('class="lamp').length - 1, 6);
+});
+
+test('配色对比度：正文 4.5∶1，关键图形 3∶1', () => {
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8'), v = n => new RegExp(`--${n}: (#[0-9a-f]{6})`).exec(css)[1];
+  const lum = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  for (const fg of ['ink', 'soft', 'danger', 'leaf']) for (const bg of ['#fff8e7', '#f9ecd0', '#ffffff', '#ffeebf']) assert.ok(ratio(v(fg), bg) >= 4.5, `${fg} 在 ${bg} 上 ${ratio(v(fg), bg).toFixed(2)}`);
+  const deep = [...css.matchAll(/--deep: (#[0-9a-f]{6})/g)].map(m => m[1]); assert.equal(deep.length, 3);
+  for (const bg of [...deep, '#6b2430', '#573da4', v('danger')]) assert.ok(ratio('#ffffff', bg) >= 4.5, `白字在 ${bg} 上`);
+  for (const bg of ['#f4bc58', '#a8e6df', '#ffb1a4', '#f58877', '#8fdcae']) assert.ok(ratio(v('ink'), bg) >= 4.5, `墨字在 ${bg} 上`);
+  for (const bg of deep) assert.ok(ratio('#ffe19a', bg) >= 3, `星孔在 ${bg} 上`);
 });

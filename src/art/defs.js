@@ -18,6 +18,10 @@ ${rad('sun', '#fffef2', '#ffc861')}<radialGradient id="glow"><stop offset="0" st
 <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
 </defs></svg>`;
 
+const PARTS = new Map([...DEFS.matchAll(/<(linearGradient|radialGradient|filter) id="([\w-]+)"[\s\S]*?<\/\1>/g)].map(m => [m[2], m[0]]));
+/** 取出一段矢量实际引用到的渐变，供独立图片自带。 */
+export const defsFor = body => [...new Set([...body.matchAll(/url\(#([\w-]+)\)/g)].map(m => m[1]))].map(id => PARTS.get(id)).join('');
+
 export const INK = '#182947';
 /** 小型确定性序列，只供装饰使用，与玩法随机数无关。 */
 export function decor(seed) {

@@ -1,5 +1,5 @@
 // 浏览器回归：全部操作通过真实坐标点按完成，状态从存档读取，并与纯规则回放对照。
-// 用法：node tests/browser/run.mjs [截图目录]
+// 用法：node tests/browser/run.mjs [截图目录] [--fast]    --fast 跳过六段整局航行，只查交互与布局
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ import { needsTarget } from '../../src/core/combat.js';
 import { decide } from '../agent.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const shots = process.argv[2];
+const fast = process.argv.includes('--fast'), shots = process.argv.slice(2).find(a => !a.startsWith('--'));
 if (shots) await mkdir(shots, { recursive: true });
 const site = await serve(root), page = await launch();
 const load = () => page.eval('JSON.parse(localStorage.getItem("fengji.run"))?.run ?? null');
@@ -45,7 +45,7 @@ async function audit(name) {
       parts.flat().forEach(([x, r]) => { if (r.left < stage.left - 1 || r.right > stage.right + 1 || r.bottom > stage.bottom + 1 || r.top < stage.top - 1) out.push('舞台裁切 ' + x.className + ' ' + x.textContent.trim()); });
       parts.forEach((p, i) => parts.slice(i + 1).flat().forEach(([y, b]) => p.forEach(([x, r]) => { if (r.left < b.right - 1 && b.left < r.right - 1 && r.top < b.bottom - 1 && b.top < r.bottom - 1) out.push('舞台重叠 ' + x.textContent.trim() + ' / ' + y.textContent.trim()); })));
     }
-    for (const t of box.querySelectorAll('.card .ctext')) { const m = t.closest('.card').querySelector('.cmeta'), c = m.offsetParent ? m.getBoundingClientRect() : { top: t.closest('.card').getBoundingClientRect().bottom - 4 }; const r = document.createRange(); r.selectNodeContents(t); if (r.getBoundingClientRect().bottom > c.top + 6 && Math.abs(new DOMMatrix(getComputedStyle(t.closest('.card')).transform).b) < .001) out.push('牌文溢出 ' + t.textContent); }
+    for (const t of box.querySelectorAll('.card .ctext')) { const c = { top: t.closest('.card').getBoundingClientRect().bottom - 11 }; const r = document.createRange(); r.selectNodeContents(t); if (r.getBoundingClientRect().bottom > c.top + 6 && Math.abs(new DOMMatrix(getComputedStyle(t.closest('.card')).transform).b) < .001) out.push('牌文溢出 ' + t.textContent); }
     return [...new Set(out)]; })()`);
   assert.deepEqual(bad, [], `${name} 布局问题`);
 }
@@ -115,6 +115,8 @@ async function drive(run, { label, choose = decide, until = () => false, calmAft
 
 const report = [];
 try {
+  let run;
+  if (!fast) {
   // 一、桌面鼠标：从空存档走完三幕胜局，途中刷新续玩。
   await page.size(1440, 900);
   const seed = process.env.WIN_SEED || '1010';
@@ -135,7 +137,7 @@ try {
 
   // 二、竖屏触屏：只结束回合直到失败，再用同一种子重开并打一场。
   await page.size(390, 844, true);
-  let run = await start('5');
+  run = await start('5');
   const lose = await drive(run, { label: 'lose', choose: r => (r.phase === 'combat' ? { type: 'endTurn' } : decide(r)) });
   assert.equal(lose.run.result, 'lose');
   await page.wait('document.querySelector(".over.lose")');
@@ -158,6 +160,9 @@ try {
   assert.equal(sprout.run.act, 2);
   report.push(`竖屏禾铃战败后同种重开，再走完第一幕：${sprout.n} 步`);
 
+  }
+  await page.size(390, 844, true);
+
   // 三、连点与刷新。
   run = (await drive(await start('8'), { label: 'x', until: r => r.phase === 'combat' })).run;
   const rev0 = run.rev;
@@ -175,8 +180,30 @@ try {
   assert.equal((await load()).rev, rev0 + 1, '取消选牌不付费');
   report.push('连点结束回合、动画中刷新、取消选牌：通过');
 
+  // 两个真实标签页读同一段航程：旧页停止写入，只能重新读取；结算后不能复活。
+  const tab = await page.open();
+  await tab.size(390, 844, true); await tab.goto(site.url); await tab.click('[data-do="continue"]');
+  const raw = () => page.eval('localStorage.getItem("fengji.run")');
+  await page.front(); await page.sleep(400); await click('.end'); await idle();
+  let latest = await raw();
+  await tab.front(); await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("已经过时")');
+  await tab.click('dialog [data-do="close"]'); await tab.sleep(400); await tab.click('.end');
+  await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("往前走了")');
+  assert.equal(await raw(), latest, '旧页面没有写入');
+  await writeFile(`${shots || '/tmp'}/phone-stale.png`, await tab.shot());
+  await tab.click('dialog [data-do="reread"]'); await tab.sleep(500); await tab.click('.end');
+  await page.front(); await page.wait('document.querySelector("dialog[open]")?.textContent.includes("已经过时")');
+  assert.equal((await load()).rev, JSON.parse(latest).run.rev + 1, '重新读取后可以继续');
+  await click('dialog [data-do="reread"]'); await click('[data-do="menu"]'); await click('dialog [data-do="abandonAsk"]'); await click('dialog [data-do="sheetConfirm"]');
+  await page.wait('document.querySelector(".over.lose")'); latest = await raw();
+  await tab.front(); await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("已经在别的页面结算")');
+  await tab.click('dialog [data-do="close"]'); await tab.sleep(400); await tab.click('.end'); await tab.sleep(200);
+  assert.equal(await raw(), latest, '结算后的航程不会被旧页面恢复');
+  assert.deepEqual(tab.errors, []); await tab.cmd('Page.close'); await page.front();
+  report.push('双标签页：旧页拒写、重新读取后继续、结算后不能复活：通过');
+
   // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
-  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 3, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
+  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 4, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
   const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
   run = enter('shop', 1);
   await put(run);
@@ -267,7 +294,7 @@ try {
   for (const n of [1, 2, 3]) {
     for (const g of [2, 3]) {
       const r = newRun({ seed: '8' });
-      Object.assign(r, { act: n, phase: 'map', map: templateMap(n), enc: { queue: [g], last: null, elites: [] } });
+      Object.assign(r, { act: n, phase: 'map', map: templateMap(n), events: [], enc: { queue: [g], last: null, elites: [] } });
       run = act(r, { type: 'travel', node: `${n}-1-m` }).run;
       await put(run); await page.sleep(500); await audit(`第 ${n} 幕双敌 ${g}`); await snap(`phone-duo-${n}-${g}`);
       const card = run.combat.hand.find(k => needsTarget(CARDS[k.id])), second = run.combat.enemies[1];
@@ -278,7 +305,7 @@ try {
       await page.sleep(500); await page.sleep(400); await click('.end'); await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 2}`); await idle();
     }
     const r = newRun({ seed: '8' });
-    Object.assign(r, { act: n, phase: 'map', map: templateMap(n), at: `${n}-9-m` });
+    Object.assign(r, { act: n, phase: 'map', map: templateMap(n), events: [], at: `${n}-9-m` });
     run = act(r, { type: 'travel', node: `${n}-10-m` }).run;
     const boss = run.combat.enemies[0], line = Math.floor(boss.maxHp / 2);
     boss.hp = line + 1; boss.block = 0;
@@ -301,7 +328,7 @@ try {
 
   // 遗物集齐后商店显示售罄，航标影响可读。
   run = newRun({ seed: '8' });
-  Object.assign(run, { phase: 'map', map: templateMap(1), at: '1-3-l', gold: 500, relics: RELIC_LIST.map(r => ({ id: r.id })) });
+  Object.assign(run, { phase: 'map', map: templateMap(1), at: '1-3-l', gold: 500, relics: RELIC_LIST.filter(r => r.id !== 'earpot').map(r => ({ id: r.id })) });
   await put(act(run, { type: 'travel', node: '1-4-l' }).run); await audit('遗物售罄');
   assert.equal(await page.eval('[...document.querySelectorAll("[data-do=buyRelic]")].filter(b => b.disabled && b.textContent.includes("售罄")).length'), 2);
   report.push('遗物集齐后商店售罄：通过');
@@ -311,15 +338,25 @@ try {
   await page.reload();
   assert.ok(await page.eval('document.body.textContent.includes("读不出来")'));
   await snap('phone-broken');
+  // 几种曾经能通过校验的损坏内容：标题页照常，原文不动。
+  for (const [name, patch] of [['幕为小数', 'r.act = 1.5'], ['空奖励', 'r.phase = "reward", r.reward = {}'], ['生命为零', 'r.hp = 0'], ['注入', 'r.floor = "<img src=x onerror=window.__bad=1>"']]) {
+    await page.eval(`(() => { const r = ${JSON.stringify(newRun({ seed: '8' }))}; ${patch}; localStorage.setItem('fengji.run', JSON.stringify({ v: 4, meta: {}, run: r })); })()`);
+    const text = await page.eval('localStorage.getItem("fengji.run")');
+    await page.reload();
+    assert.ok(await page.eval('document.body.textContent.includes("读不出来") && !document.querySelector("[data-do=continue]") && !window.__bad'), name);
+    assert.equal(await page.eval('localStorage.getItem("fengji.run")'), text, `${name}：原文保留`);
+  }
+  report.push('损坏存档：标题页无异常，不执行存档文字，原文保留：通过');
 
   // 五、各视口布局。
   for (const [w, h, touch] of [[1440, 900], [1280, 720], [360, 800, true], [390, 844, true], [844, 390, true], [740, 360, true]]) {
     await page.size(w, h, touch);
     const name = `${w}x${h}`;
     await start('1000');
-    await page.goto(site.url); await audit(`${name}-标题`); await snap(`${name}-title`);
+    await page.goto(site.url); await audit(`${name}-标题`);
+    assert.deepEqual(await page.eval(`(() => { const t = document.querySelector('.ticket').getBoundingClientRect(), h = document.querySelector('.title h1').getBoundingClientRect(), hit = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)); return [...document.querySelectorAll('.station, .ship')].filter(e => { const r = e.getBoundingClientRect(); return r.left < -2 || r.right > innerWidth + 20 || r.top < -8 || hit(r, t) > r.width * r.height * .3 || hit(r, h) > r.width * r.height * .3; }).map(e => e.getAttribute('class')); })()`), [], `${name} 标题的风站与船应可见`); await snap(`${name}-title`);
     await click('[data-do="select"]'); await audit(`${name}-选角`); await snap(`${name}-select`);
-    await click('[data-char="ling"]'); await audit(`${name}-选角禾铃`); await snap(`${name}-select-ling`); await click('[data-do="viewStarter"]'); await audit(`${name}-禾铃起始牌组`); await click('dialog [data-do="close"]'); await click('[data-char="lan"]');
+    await click('[data-char="ling"]'); await audit(`${name}-选角禾铃`); await snap(`${name}-select-ling`); await click('[data-do="viewStarter"]'); await audit(`${name}-禾铃起始牌组`); await click('dialog .card[data-up="0"]'); assert.ok(await page.eval('!document.querySelector("dialog h2").textContent.includes("已升级")'), '未升级的牌不标已升级'); await audit(`${name}-卡牌详情`); await click('dialog [data-do="close"]'); await click('[data-char="lan"]');
     await page.eval(`document.querySelector('#seed').value = '1000'`);
     await click('[data-do="begin"]'); await click('dialog [data-do="sheetConfirm"]');
     await page.wait('document.querySelector(".mapscreen")'); await audit(`${name}-委托`); await snap(`${name}-charter`);
@@ -334,7 +371,7 @@ try {
     Object.assign(c.player, { str: 3, dex: 2, weak: 2, vuln: 1, poison: 3, block: 14 });
     Object.assign(c, { energy: 4, color: 5 });
     run.potions = ['emberwash', 'silverfizz'];
-    await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 3, meta: {}, run }))})`);
+    await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 4, meta: {}, run }))})`);
     await page.reload(); await click('[data-do="continue"]'); await page.sleep(700);
     await audit(`${name}-双敌满手`); await snap(`${name}-crowd`);
     const target = c.hand.find(k => k.id === 'sevenwindow');
@@ -355,8 +392,8 @@ try {
         document.body.append(box);
         for (const el of box.querySelectorAll('.card')) {
           el.style.transform = 'none';
-          const text = el.querySelector('.ctext'), meta = el.querySelector('.cmeta'), r = document.createRange(); r.selectNodeContents(text);
-          const floor = meta.offsetParent ? meta.getBoundingClientRect().top : el.getBoundingClientRect().bottom - 3, over = r.getBoundingClientRect().bottom - floor, title = el.querySelector('.cname');
+          const text = el.querySelector('.ctext'), r = document.createRange(); r.selectNodeContents(text);
+          const floor = el.getBoundingClientRect().bottom - 6, over = r.getBoundingClientRect().bottom - floor, title = el.querySelector('.cname');
           if (over > 2) bad.push(kind + ' ' + title.textContent + ' 超出 ' + over.toFixed(1));
           const word = document.createRange(); word.selectNode(title.firstChild); if (word.getBoundingClientRect().right > el.getBoundingClientRect().right - 4) bad.push(kind + ' 牌名过长 ' + title.textContent);
         }
@@ -368,7 +405,7 @@ try {
     await click('dialog [data-do="help"]'); await audit(`${name}-小抄`); await click('dialog [data-do="close"]');
     // 禾铃：选角、双敌满手、芽灯满、能力与多状态同屏。
     const garden = newRun({ seed: '1000', char: 'ling' });
-    Object.assign(garden, { phase: 'map', map: templateMap(2), act: 2, enc: { queue: [2], last: null, elites: [] }, potions: ['wisteria', 'snowplume'] });
+    Object.assign(garden, { phase: 'map', map: templateMap(2), act: 2, events: [], enc: { queue: [2], last: null, elites: [] }, potions: ['wisteria', 'snowplume'] });
     const g = act(garden, { type: 'travel', node: '2-1-m' }).run, gc = g.combat;
     while (gc.hand.length < 10) gc.hand.push({ uid: g.nextUid++, id: ['veinrub', 'petalrise', 'glassroots', 'lampmoth', 'airing'][gc.hand.length % 5], up: gc.hand.length % 2 === 0, src: null });
     Object.assign(gc, { energy: 4, buds: 6, powers: [{ uid: g.nextUid++, id: 'vinecabin', up: false, turnUses: 0 }] });
@@ -382,7 +419,22 @@ try {
     // 首领奖励、商店和长事件。
     const loot = structuredClone(run);
     Object.assign(loot, { phase: 'reward', combat: null, reward: { kind: 'boss', gold: 50, cards: ['clearsign', 'thousandsails', 'starrite'].map(id => ({ id, up: false })), relics: ['tidemast', 'moongovernor', 'dawnport'], potion: null } });
+    { const m = templateMap(1); Object.assign(loot, { map: m, at: '1-10-m', floor: 10, charter: null }); loot.path.push({ act: 1, floor: 10, id: '1-10-m', type: 'boss', foes: ['organship'], hp: 60, turns: 7, receives: 3, taken: 9, healed: 0, mended: 0, end: 51, net: -9 }); }
     await put(loot); await audit(`${name}-首领奖励`); await snap(`${name}-reward`);
+    assert.ok(await page.eval('!document.querySelector("[data-do=takeRelic]")'), '先定稀有牌');
+    await click('[data-do="skipCard"]'); await page.wait('document.querySelector("[data-do=takeRelic]")'); await page.reload(); await click('[data-do="continue"]');
+    assert.ok(await page.eval('!document.querySelector("[data-do=takeCard]") && document.querySelectorAll("[data-do=takeRelic]").length === 3'), '刷新后停在第二步'); await audit(`${name}-首领航标`); await snap(`${name}-reward-2`);
+    await click('[data-do="skipRelic"]'); assert.equal((await load()).reward.relicDone, 'skip');
+    // 三幕地标都落在画面里，不靠整图裁切。
+    for (const n of [1, 2, 3]) {
+      const v = newRun({ seed: '8' }); Object.assign(v, { act: n, phase: 'map', map: templateMap(n), events: [], enc: { queue: [2], last: null, elites: [] } });
+      await put(act(v, { type: 'travel', node: `${n}-1-m` }).run); await page.sleep(500);
+      const lost = await page.eval(`(() => { const s = document.querySelector('.stage').getBoundingClientRect(); return [...document.querySelectorAll('.scene .isle')].filter(e => { const r = e.getBoundingClientRect(), w = Math.min(r.right, s.right) - Math.max(r.left, s.left), h = Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top); return !(e.naturalWidth && w > r.width * .3 && h > r.height * .5); }).length + '/' + document.querySelectorAll('.scene .isle').length; })()`);
+      assert.ok(Number(lost.split('/')[0]) <= 2 && Number(lost.split('/')[1]) >= 3, `${name} 第 ${n} 幕地标出屏 ${lost}`);
+      assert.ok(await page.eval(`(() => { const e = [...document.querySelectorAll('.scene .isle')].find(x => x.src.includes('0 -6 360 430')).getBoundingClientRect(); return e.left >= 0 && e.right <= innerWidth && e.width > 60; })()`), `${name} 第 ${n} 幕风站完整可见`);
+      await snap(`${name}-act${n}`);
+      if (n === 1) { await page.eval(`document.body.classList.add('calm'); document.documentElement.style.filter = 'grayscale(1)'`); await snap(`${name}-gray`); }
+    }
     await put(enter('shop', 1)); await audit(`${name}-商店`); await snap(`${name}-shop`);
     await put(enter('event', 3, 0, ['returnticket'])); await audit(`${name}-事件`); await snap(`${name}-event`);
   }

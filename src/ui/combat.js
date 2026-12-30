@@ -3,9 +3,9 @@ import { BLOOM, CARDS, CHARACTERS } from '../data/cards.js';
 import { ENEMIES, moveOf, phaseLine } from '../data/enemies.js';
 import { POTIONS } from '../data/potions.js';
 import { attackDamage, cardCost, chargedHit, drawQuota, forecast, mailBlocked, needsTarget, playBlocked, playLimit, previewAction, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
-import { describe, liveContext } from '../core/describe.js';
+import { describe, formula, liveContext } from '../core/describe.js';
 import { ACTORS } from '../art/actors.js';
-import { DECK, SCENES } from '../art/scenes.js';
+import { DECKS, SCENES } from '../art/scenes.js';
 import { icon } from '../art/icons.js';
 import { $, $$, btn, cardClass, cardFace, cardLabel, esc, textHtml, topbar } from './view.js';
 
@@ -35,6 +35,12 @@ function intentHtml(run, e, seen) {
   }).join('');
 }
 
+/** 同名的两只加上左右，便于区分目标。 */
+export function foeName(c, e) {
+  const same = c.enemies.filter(k => k.id === e.id);
+  return ENEMIES[e.id].name + (same.length > 1 ? (same[0] === e ? '·左' : '·右') : '');
+}
+
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export class CombatView {
@@ -50,22 +56,21 @@ export class CombatView {
   get run() { return this.app.run; }
   get calm() { return this.app.calm; }
   get res() { return CHARACTERS[this.run.char].res; }
-  /** 强制续选时展示抽到的牌，牌堆相应扣去这些实例。规则状态本身仍停在出牌之前。 */
+  /** 强制续选时按选牌那一刻的快照展示手牌、牌堆与资源。规则状态本身仍停在出牌之前。 */
   get view() {
-    const c = this.run.combat;
-    if (!c.pending) return c;
-    const shown = new Set([c.pending.action.uid, ...c.pending.hand.map(k => k.uid)]);
-    const rest = list => list.filter(k => !shown.has(k.uid));
-    return { ...c, hand: c.pending.hand, energy: c.pending.energy, draw: rest(c.draw), discard: rest(c.discard) };
+    const c = this.run.combat, held = c.pending;
+    if (!held) return c;
+    const { hand, energy, color, buds, plays, draw, discard, exhaust } = held;
+    return { ...c, hand, energy, color, buds, draw, discard, exhaust, t: { ...c.t, plays } };
   }
   get hand() { return this.view.hand; }
 
   mount() {
     const { run } = this;
-    this.root.innerHTML = `<main class="screen combat act${run.act}">
-      <div class="backdrop">${SCENES[run.act]}</div>
+    this.app.paint(`<main class="screen combat act${run.act}">
+      <div class="backdrop" data-scene="act${run.act}">${SCENES[run.act]}</div>
       <div class="topwrap"></div>
-      <section class="stage" aria-label="甲板"><div class="deckwrap">${DECK}</div>
+      <section class="stage" aria-label="甲板">${DECKS[run.act]}
         <div class="actor hero" data-who="p"><div class="fig">${ACTORS[run.char]}</div><div class="under"></div></div>
         <div class="foes${run.combat.enemies.length > 1 ? ' many' : ''}">${run.combat.enemies.map(e => `<div class="actor foe ${run.combat.kind}${ENEMIES[e.id].small ? ' little' : ''}" data-foe="${e.id}" data-who="${e.uid}" data-do="target" data-uid="${e.uid}">
           <button class="intent" data-do="foe" data-uid="${e.uid}"></button>
@@ -76,7 +81,7 @@ export class CombatView {
       <section class="left"></section>
       <section class="handwrap"><div class="hand" role="group" aria-label="手牌"></div></section>
       <section class="right"></section>
-    </main>`;
+    </main>`);
     this.sel = null;
     this.update();
     this.banner(`第 ${run.combat.turn} 回合`);
@@ -100,19 +105,23 @@ export class CombatView {
 
   renderActors() {
     const { run } = this, c = run.combat;
-    $('.under', this.actor('p')).innerHTML = `<div class="bars">${bars(run.hp, run.maxHp, c.player.block)}</div><div class="chips">${chips(c.player)}${c.powers.length ? `<button class="chip power" data-do="powers" aria-label="生效中的能力 ${c.powers.length} 张"><span class="full">能力</span><span class="abbr">能</span> ${c.powers.length}</button>` : ''}</div>`;
-    this.actor('p').dataset.buds = c.buds;
+    $('.under', this.actor('p')).innerHTML = `<div class="fname">${CHARACTERS[run.char].name}</div><div class="bars">${bars(run.hp, run.maxHp, c.player.block)}</div><div class="chips">${chips(c.player)}${c.powers.length ? `<button class="chip power" data-do="powers" aria-label="生效中的能力 ${c.powers.length} 张"><span class="full">能力</span><span class="abbr">能</span> ${c.powers.length}</button>` : ''}</div>`;
+    Object.assign(this.actor('p').dataset, { buds: this.view.buds, color: this.view.color });
     for (const e of c.enemies) {
-      const el = this.actor(e.uid), def = ENEMIES[e.id];
+      const el = this.actor(e.uid), def = ENEMIES[e.id], name = foeName(c, e);
       el.classList.toggle('gone', e.hp <= 0);
       if (e.hp <= 0) continue;
-      $('.under', el).innerHTML = `<div class="fname">${def.name}</div><div class="bars">${bars(e.hp, e.maxHp, e.block, def.phase && !e.phase ? phaseLine(e) : 0)}</div><div class="chips">${chips(e)}${e.pending ? '<button class="chip turn" data-do="term" data-term="变招">将变招</button>' : ''}</div>`;
+      $('.under', el).innerHTML = `<div class="fname">${{ elite: '<span class="rank">精英</span>', boss: '<span class="rank">首领</span>' }[def.tier] || ''}${name}</div><div class="bars">${bars(e.hp, e.maxHp, e.block, def.phase && !e.phase ? phaseLine(e) : 0)}</div><div class="chips">${chips(e)}${e.pending ? '<button class="chip turn" data-do="term" data-term="变招">将变招</button>' : ''}</div>`;
       el.classList.toggle('phase2', !!e.phase);
       const it = $('.intent', el), seen = this.seen.foes[e.uid];
       it.innerHTML = intentHtml(run, e, seen);
-      it.setAttribute('aria-label', `${def.name}的意图：${moveOf(e).map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
-      $('.fig', el).setAttribute('aria-label', `选择目标：${def.name}，生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}`);
+      it.setAttribute('aria-label', `${name}的意图：${moveOf(e).map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
+      $('.fig', el).setAttribute('aria-label', `选择目标：${name}，生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}`);
     }
+    // 状态签行数不同也要踩在同一条线上：按最高的一份补齐信息区。
+    const stage = $('.stage', this.root), under = $$('.actor:not(.gone) .under', this.root);
+    stage.style.removeProperty('--under');
+    stage.style.setProperty('--under', `${Math.max(...under.map(u => u.offsetHeight))}px`);
   }
 
   renderHand() {
@@ -163,7 +172,7 @@ export class CombatView {
     const later = [f.later.gust && `逆风失去 ${f.later.gust}`, f.later.poison && `中毒失去 ${f.later.poison}`].filter(Boolean);
     const heal = f.healed > 0 ? `先回复 ${f.healed}，` : '';
     const each = Object.entries(f.foes || {}).filter(([, v]) => v.through);
-    const split = each.length > 1 ? `<i class="split">（${each.map(([uid, v]) => `${ENEMIES[this.run.combat.enemies.find(e => e.uid === Number(uid)).id].name} ${v.through}`).join('，')}）</i>` : '';
+    const split = each.length > 1 ? `<i class="split">（${each.map(([uid, v]) => `${foeName(this.run.combat, this.run.combat.enemies.find(e => e.uid === Number(uid)))} ${v.through}`).join('，')}）</i>` : '';
     const now = f.loss ? `失去 ${f.loss} 生命` : later.length ? '攻击不会失血' : '不会失血';
     return `<b class="${f.loss || later.length ? 'loss' : 'safe'}">${prefix}${heal}${now}${split}${later.length ? `，下回合开始再因${later.join('、')}` : ''}</b>`;
   }
@@ -201,8 +210,9 @@ export class CombatView {
     const foe = c.enemies.find(e => e.uid === target);
     const why = playBlocked(run, card), noMail = mailBlocked(run, card);
     const v = why ? null : previewAction(run, { type: 'play', uid: card.uid, target });
+    const live = liveContext(run, needsTarget(def) ? foe : null, card), sums = formula(card.id, card.up, live);
     el.innerHTML = `<div class="info"><h3>${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}<small>${cardCost(card)} 费${card.letter ? ' · 来信' : ''}</small><button class="more" data-do="cardInfo" aria-label="查看${def.name}详情">详情</button></h3>
-      <p class="cardtext">${textHtml(describe(card.id, card.up, liveContext(run, needsTarget(def) ? foe : null, card)))}</p>
+      <p class="cardtext">${textHtml(describe(card.id, card.up, live))}</p>${sums.length ? `<p class="sum">${sums.join('；')}</p>` : ''}
       <p class="calc">${why || this.effectText(v)}</p></div>
       <div class="acts">${this.playButton('打出', why)}${btn('寄给明天', 'mail', { cls: 'mint', off: noMail })}${btn('收起', 'cancel', { cls: 'quiet' })}</div>`;
   }
@@ -217,7 +227,7 @@ export class CombatView {
     if (v.error) return esc(v.error);
     const { run } = this, out = [];
     for (const f of v.foes) {
-      const name = ENEMIES[run.combat.enemies.find(e => e.uid === f.uid).id].name;
+      const name = foeName(run.combat, run.combat.enemies.find(e => e.uid === f.uid));
       if (f.dead && f.lost) out.push(`${name}倒下`);
       else if (f.lost || f.absorbed > 0) out.push(`${name}失去 ${f.lost}，余 ${f.hp}${f.absorbed > 0 ? `（格挡吸收 ${f.absorbed}）` : ''}`);
       if (!f.dead && f.vuln > 0) out.push(`易伤 +${f.vuln}`);
@@ -307,6 +317,7 @@ export class CombatView {
       else if (e.t === 'heal') { this.setHp('p', e.hp); this.float('p', `+${e.n}`, 'good'); await wait(120); }
       else if (e.t === 'bloom') { this.bloom(); await wait(260); }
       else if (e.t === 'bud') { const hero = this.actor('p'); if (hero) hero.dataset.buds = e.buds; }
+      else if (e.t === 'color') { const hero = this.actor('p'); if (hero) hero.dataset.color = e.color; }
       else if (e.t === 'die') { this.actor(e.who)?.classList.add('dying'); await wait(320); }
       else if (e.t === 'trigger') this.glow(e.id);
       else if (e.t === 'phase') { this.actor(e.uid)?.classList.add('phase2'); $('.combat', this.root).classList.add('turned'); this.banner(e.title); await wait(620); }

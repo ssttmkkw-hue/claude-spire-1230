@@ -3,6 +3,8 @@ import { CHARACTERS } from '../data/cards.js';
 import { ENEMIES, movesOf, phaseLine } from '../data/enemies.js';
 import { EVENTS } from '../data/events.js';
 import { GLOSSARY } from '../data/acts.js';
+import { needsTarget } from '../core/combat.js';
+import { formula, liveContext } from '../core/describe.js';
 import { DEFS } from '../art/defs.js';
 import { ACTORS } from '../art/actors.js';
 import { Store } from '../save.js';
@@ -20,7 +22,7 @@ const app = {
   run: null, meta: { ms: 0 }, screen: 'title', saved: null, seedDraft: '', char: 'lan', pickedNode: null,
   prefs: store.prefs(),
   get calm() { return this.prefs.calm || motion.matches; },
-  dispatch, render,
+  dispatch, render, paint,
 };
 const combat = new CombatView(root, app);
 let clock = Date.now(), warned = false, sheetPick = null, toastTimer = 0;
@@ -28,14 +30,33 @@ let clock = Date.now(), warned = false, sheetPick = null, toastTimer = 0;
 /* ---------- 提交与渲染 ---------- */
 
 function persist() {
-  if (!store.save(app.run, app.meta) && !warned) {
+  if (store.save(app.run, app.meta)) return true;
+  if (store.blocked) { conflictSheet(store.blocked); return false; }
+  if (!warned) {
     warned = true;
     toast('浏览器不允许写入存档，本次进度仅保留在当前页面');
   }
+  return true;
+}
+
+const CLASH = {
+  cleared: '这段航程的存档已经在别处清除。', other: '别的页面已经开始了另一段航程。',
+  over: '这段航程已经在别的页面结算。', newer: '这段航程已经在别的页面往前走了。',
+};
+/** 本页面落后于存档：停止写入，只提供重新读取。原存档不动。 */
+function conflictSheet({ kind, run }) {
+  openSheet('这一页已经过时', `<p>${CLASH[kind]}为免盖掉新的进度，这一页不再写入。</p>${run ? '<p>读取最新进度后可以接着走。</p>' : ''}`, `${btn('回到标题', 'toTitle', { cls: 'quiet' })}${run ? btn('读取最新进度', 'reread', { cls: 'gold' }) : ''}`, 'small');
+}
+/** 航程进行中每次行动前先核对，避免在旧局面上继续。 */
+function stale() {
+  const clash = app.screen === 'run' && store.conflict();
+  if (clash) { combat.skip(); conflictSheet(clash); }
+  return !!clash;
 }
 
 function dispatch(action) {
   combat.skip();
+  if (stale()) return false;
   const before = app.run;
   const r = act(before, { rev: before.rev, ...action });
   if (!r.ok) { toast(r.error); return false; }
@@ -45,7 +66,7 @@ function dispatch(action) {
   app.run = r.run;
   if (action.type === 'travel') app.pickedNode = null;
   if (before.combat && !r.run.combat && !r.run.result && !app.prefs.helped) { app.prefs.helped = true; store.savePrefs(app.prefs); }
-  persist();
+  if (!persist()) return false;
   if (before.combat && action.type !== 'abandon' && action.type !== 'dropPotion') {
     combat.play(r.ev, action, () => {
       if (app.run.combat) { combat.update(); if (action.type === 'endTurn') combat.guard = performance.now() + 350; } else render();
@@ -55,14 +76,22 @@ function dispatch(action) {
   return true;
 }
 
+/** 整页换新，但同一场景的背景沿用原来的节点，免得每次点按都重新解码、闪一下。 */
+function paint(html) {
+  const old = $('.backdrop[data-scene]', root);
+  root.innerHTML = html;
+  const now = $('.backdrop[data-scene]', root);
+  if (old && now?.dataset.scene === old.dataset.scene) now.replaceWith(old);
+}
+
 function render({ keep = false } = {}) {
   document.body.classList.toggle('calm', app.calm);
   const { run } = app;
   const y = keep ? $('.body', root)?.scrollTop : 0;
-  if (app.screen === 'title') { app.saved = store.load(); root.innerHTML = S.title(app); }
-  else if (app.screen === 'select') root.innerHTML = S.select(app);
+  if (app.screen === 'title') { app.saved = store.load(); paint(S.title(app)); }
+  else if (app.screen === 'select') paint(S.select(app));
   else if (run.phase === 'combat') combat.mount();
-  else root.innerHTML = run.phase === 'over' ? S.over(run, app.meta) : S[run.phase](run, app);
+  else paint(run.phase === 'over' ? S.over(run, app.meta) : S[run.phase](run, app));
   if (app.screen === 'run' && ['map', 'charter'].includes(run.phase)) {
     const sc = $('.scroller', root), at = $('.node.picked', root) || $('.node.can', root);
     sc.scrollTop = at ? at.offsetTop - sc.clientHeight * 0.62 : sc.scrollHeight;
@@ -108,7 +137,15 @@ function pickSlot(id, fn) {
   sheetPick = { fn };
 }
 
-const deckSheet = (head, list, note = '') => openSheet(head, `${note ? `<p>${note}</p>` : ''}${list.length ? `<div class="cards">${sortDeck(list).map(c => cardHtml(c, `data-do="cardInfo" data-id="${c.id}" data-up="${c.up ? 1 : ''}"`)).join('')}</div>` : '<p>这里还没有牌。</p>'}`, '', 'large');
+const deckSheet = (head, list, note = '') => openSheet(head, `${note ? `<p>${note}</p>` : ''}${list.length ? `<div class="cards">${sortDeck(list).map(c => cardHtml(c, `data-do="cardInfo" data-id="${c.id}" data-up="${c.up ? 1 : 0}"`)).join('')}</div>` : '<p>这里还没有牌。</p>'}`, '', 'large');
+
+/** 战斗中查看手牌详情时，列出当前加成的完整算式。 */
+const sumsOf = card => {
+  const { combat: c } = app.run || {};
+  if (app.screen !== 'run' || !c || !card.uid) return '';
+  const sums = formula(card.id, card.up, liveContext(app.run, needsTarget(CARDS[card.id]) ? c.enemies.find(e => e.uid === combat.target()) : null, card));
+  return sums.length ? `<h3>现在打出</h3>${sums.map(t => `<p class="sum">${t}。</p>`).join('')}` : '';
+};
 
 const cycle = (moves, now, head) => `<h3>${head}</h3><ol class="moves">${moves.map((m, i) => `<li class="${i === now ? 'now' : ''}">${m.map(moveText).join('，')}${i === now ? '（下一步）' : ''}</li>`).join('')}</ol>`;
 
@@ -127,13 +164,13 @@ const begin = (seed, char) => {
   clock = Date.now();
   app.screen = 'run';
   app.pickedNode = null;
-  persist();
-  render();
+  if (persist()) render();
 };
 const startNew = (seed, char) => {
   const saved = store.load();
+  store.adopt(saved); // 以确认框里给玩家看到的这份为准，确认前若又变了就会拒写
   if (saved?.run && !saved.run.result || saved?.error) {
-    confirmSheet('放下现在的航程？', saved.error ? '旧存档无法读取。重新出发会把它覆盖。' : `${CHARACTERS[saved.run.char].name}已经走到第 ${saved.run.act} 幕${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}。重新出发会覆盖这份进度。`, '重新出发', () => { closeSheet(); begin(seed, char); });
+    confirmSheet('放下现在的航程？', saved.error ? '旧存档无法读取。重新出发会开始新的航程，读不出来的原文另存一份。' : `${CHARACTERS[saved.run.char].name}已经走到第 ${saved.run.act} 幕${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}。重新出发会覆盖这份进度。`, '重新出发', () => { closeSheet(); if (saved.error) store.keepBroken(saved.text); begin(seed, char); });
   } else begin(seed, char);
 };
 
@@ -146,8 +183,10 @@ const DO = {
   continue() {
     const s = store.load();
     if (!s?.run) { toast('没有可以继续的航程'); render(); return; }
-    app.run = s.run; app.meta = { ms: 0, ...s.meta }; clock = Date.now(); app.screen = 'run'; render();
+    store.adopt(s);
+    app.run = s.run; app.meta = { ms: 0, ...s.meta }; clock = Date.now(); app.screen = 'run'; app.pickedNode = null; render();
   },
+  reread() { closeSheet(); DO.continue(); },
   help() { openSheet('航海小抄', HELP); },
   menu() {
     openSheet('菜单', `<div class="menu">${btn('航海小抄', 'help')}<button class="btn" data-do="calm" aria-pressed="${app.prefs.calm}">减少动态效果：${app.prefs.calm ? '开' : '关'}</button>${btn('回到标题（自动保存）', 'toTitle')}${btn('结束这次航程', 'abandonAsk', { cls: 'danger' })}</div><p class="dimtext">送信人：${CHARACTERS[app.run.char].name}　种子：${esc(app.run.seed)}　存档版本 ${SAVE_VERSION}</p>`, '', 'small');
@@ -173,10 +212,10 @@ const DO = {
   },
   log() { openSheet('战斗记录', `<ol class="log">${(app.run.combat?.log || app.run.lastLog).slice(-60).reverse().map(l => `<li><i>${l.turn}</i>${esc(l.text)}</li>`).join('')}</ol>`); },
   cardInfo(d) {
-    const card = d.id ? { id: d.id, up: !!d.up } : combat.hand.find(k => k.uid === combat.sel?.uid);
+    const card = d.id ? { id: d.id, up: d.up === '1' } : combat.hand.find(k => k.uid === combat.sel?.uid);
     if (!card) return;
     const base = { id: card.id, up: false }, up = { id: card.id, up: true }, temp = CARDS[card.id].rarity === 'temp';
-    openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。回合结束时没打出就会消耗。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${glossary(keywordsOf(card))}`);
+    openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。回合结束时没打出就会消耗。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${CARDS[card.id].note ? `<p class="note">${CARDS[card.id].note}</p>` : ''}${sumsOf(card)}${glossary(keywordsOf(card))}`);
   },
   foe(d) {
     if (combat.sel && combat.selNeedsTarget()) { DO.target(d); return; }
@@ -218,6 +257,7 @@ const DO = {
   node(d) { if (sheet.open) return; const y = $('.scroller', root).scrollTop; app.pickedNode = d.node; render(); $('.scroller', root).scrollTop = y; $(`[data-node="${d.node}"]`, root)?.focus({ preventScroll: true }); },
   travel() { dispatch({ type: 'travel', node: app.pickedNode }); },
   takeCard(d) { dispatch({ type: 'takeCard', index: Number(d.index) }); },
+  skipRelic() { dispatch({ type: 'skipRelic' }); },
   skipCard() { dispatch({ type: 'skipCard' }); },
   takeRelic(d) { dispatch({ type: 'takeRelic', index: Number(d.index) }); },
   takePotion() { pickSlot(app.run.reward.potion, slot => { closeSheet(); dispatch({ type: 'takePotion', slot }); }); },
@@ -295,6 +335,10 @@ document.addEventListener('pointerover', e => {
   const uid = Number(e.target.closest?.('.foe')?.dataset.who);
   if (uid && app.run?.combat && combat.sel && !combat.playing && combat.aimed !== uid) { combat.aimed = uid; combat.renderStrip(); }
 });
+// 别的页面写了存档，或本页从后台回来时，立即核对是否已经过时。
+window.addEventListener('storage', stale);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) stale(); });
+window.addEventListener('pageshow', stale);
 motion.addEventListener('change', () => document.body.classList.toggle('calm', app.calm));
 window.addEventListener('error', () => toast('出了点小状况，刷新后可从上一步继续'));
 

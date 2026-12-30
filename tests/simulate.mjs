@@ -3,10 +3,10 @@
 // 重放轨迹：node tests/simulate.mjs --replay <文件>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { act, newRun } from '../src/core/run.js';
+import { act, newRun, SAVE_VERSION } from '../src/core/run.js';
 import { CARDS, CHARACTERS } from '../src/data/cards.js';
 import { ENEMIES } from '../src/data/enemies.js';
-import { validateRun } from '../src/save.js';
+import { validateRun } from '../src/validate.js';
 import { decide, POLICIES } from './agent.mjs';
 
 const LIMIT = { steps: 5000, turns: 80 };
@@ -38,7 +38,7 @@ export const playRun = (seed, { char = 'lan', policy = 'plan', onStep } = {}) =>
 
 /** 可以脱离代理重放的完整记录。expect 用来发现规则改动造成的分歧。 */
 export const record = (seed, char, policy, r) => ({
-  seed, char, policy, end: r.end, ...(r.error ? { error: r.error } : {}),
+  rules: SAVE_VERSION, seed, char, policy, end: r.end, ...(r.error ? { error: r.error } : {}),
   expect: { act: r.run.act, floor: r.run.floor, hp: r.run.hp, gold: r.run.gold, rng: r.run.rng, lastHit: r.run.stats.lastHit },
   actions: r.actions,
 });
@@ -51,7 +51,7 @@ const spread = l => `中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最长 ${
 
 function batch(char, policy, { start, runs, save, trace, cards }) {
   const count = { win: 0, lose: 0, error: 0, limit: 0 }, passed = [0, 0, 0], deaths = {}, charters = {}, tally = {};
-  const turns = { normal: [], elite: [], boss: [] }, lost = [[], [], []], left = [], wins = [], fails = [];
+  const turns = { normal: [], elite: [], boss: [] }, lost = [[], [], []], care = [[], [], []], after = [[], [], []], net = [[], [], []], left = [], wins = [], fails = [];
   let longest = { turns: 0 }, busiest = { plays: 0 };
   for (let s = start; s < start + runs; s++) {
     const seed = String(s), r = playRun(seed, { char, policy, onStep: trace ? (a, k) => console.log(JSON.stringify(a), k.phase, k.hp) : null }), { run } = r;
@@ -73,7 +73,7 @@ function batch(char, policy, { start, runs, save, trace, cards }) {
       deaths[k] = (deaths[k] || 0) + 1;
       fails.push(`${seed}（${k}，${run.stats.lastHit.source}）`);
     }
-    for (const p of run.path) if (p.turns) { turns[p.type].push(p.turns); lost[p.act - 1].push(p.lost); }
+    for (const p of run.path) if (p.turns) { turns[p.type].push(p.turns); lost[p.act - 1].push(p.taken); care[p.act - 1].push(p.healed); after[p.act - 1].push(p.mended); net[p.act - 1].push(p.net); }
     for (const c of run.stats.charters) { const k = `${c.kind === 'gold' ? '金笺' : '素笺'}${c.ok ? '完成' : '错过'}`; charters[k] = (charters[k] || 0) + 1; }
     for (const c of run.deck) tally[c.id] = (tally[c.id] || 0) + 1;
     for (let i = 0; i < 3; i++) if (r.end === 'win' || run.act > i + 1) passed[i]++;
@@ -82,7 +82,9 @@ function batch(char, policy, { start, runs, save, trace, cards }) {
   console.log(`\n【${CHARACTERS[char].name}｜${POLICIES[policy]}】种子 ${start} 至 ${start + runs - 1}，共 ${runs} 局：胜 ${count.win}，败 ${count.lose}，异常 ${count.error}，超限 ${count.limit}`);
   console.log(`通过第一、二、三幕：${passed.map(n => `${((n / runs) * 100).toFixed(1)}%`).join('、')}`);
   console.log(`回合数｜普通战 ${spread(turns.normal)}｜精英 ${spread(turns.elite)}｜首领 ${spread(turns.boss)}`);
-  console.log(`单场失血｜${lost.map((l, i) => `第 ${i + 1} 幕 中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最多 ${l.length ? Math.max(...l) : '无样本'}`).join('｜')}`);
+  console.log(`单场实际受伤｜${lost.map((l, i) => `第 ${i + 1} 幕 中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最多 ${l.length ? Math.max(...l) : '无样本'}`).join('｜')}`);
+  const total = l => l.flat().reduce((a, b) => a + b, 0), n = lost.flat().length;
+  console.log(`每场平均｜实际受伤 ${(total(lost) / n).toFixed(1)}，战斗内治疗 ${(total(care) / n).toFixed(1)}，战后治疗 ${(total(after) / n).toFixed(1)}，战斗净变化 ${(total(net) / n).toFixed(1)}；受伤为负的战斗 ${lost.flat().filter(x => x < 0).length} 场`);
   console.log(`最长战斗：${longest.turns} 回合（种子 ${longest.seed}，${longest.battle}）；单回合出牌最多 ${busiest.plays} 张（种子 ${busiest.seed}）`);
   console.log(`胜局终局生命：中位 ${q(left, 0.5)}，最低 ${left.length ? Math.min(...left) : '无样本'}`);
   console.log(`委托：${list(charters)}`);

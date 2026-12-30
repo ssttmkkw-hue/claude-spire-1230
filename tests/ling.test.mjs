@@ -8,7 +8,8 @@ import { ENEMIES } from '../src/data/enemies.js';
 import { EVENT_LIST } from '../src/data/events.js';
 import { forecast, playBlocked, previewAction, RuleError } from '../src/core/combat.js';
 import { describe, liveContext } from '../src/core/describe.js';
-import { migrateRun, Store, validateRun } from '../src/save.js';
+import { migrateRun, Store } from '../src/save.js';
+import { validateRun } from '../src/validate.js';
 import { ids, scene } from './helpers.mjs';
 
 const eq = assert.equal;
@@ -155,7 +156,7 @@ test('温棚换气：先看牌再选弃，选完才一次结清', () => {
   const c = held.combat;
   assert.deepEqual(ids(c.pending.hand), ['reedcape', 'nutshell', 'wakestaff', 'mintwax']);
   for (const k of ['energy', 'buds', 'hand', 'draw', 'discard', 't', 'n']) assert.deepEqual(c[k], run.combat[k], `${k} 尚未改动`);
-  assert.deepEqual(held.rng, run.rng); eq(validateRun(held), null);
+  assert.deepEqual(held.rng, run.rng); 
   const wake = c.pending.hand[2].uid;
   const done = ok(held, { type: 'choose', uid: wake });
   eq(done.combat.pending, null); eq(done.combat.phase, 'player'); eq(done.combat.energy, 2); eq(done.combat.buds, 2); eq(done.combat.t.plays, 1);
@@ -174,7 +175,8 @@ test('续选期间不能取消、结束回合、用药或寄信，重复提交�
 });
 
 test('续选时刷新：牌不变，洗牌结果与随机游标也不变', () => {
-  const { run, card } = airing({ draw: ['dewsling'], discard: ['mintwax', 'wakestaff', 'nutshell', 'hedgepath'] });
+  const run = door('ling', 'normal'), c = run.combat;
+  c.hand[0].id = 'airing'; c.discard = c.draw.splice(0, 4); const card = c.hand[0];
   const held = ok(run, { type: 'play', uid: card.uid });
   const m = new Map(), store = new Store({ getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) });
   store.save(held);
@@ -183,6 +185,8 @@ test('续选时刷新：牌不变，洗牌结果与随机游标也不变', () =>
   assert.deepEqual(ok(run, { type: 'play', uid: card.uid }).combat.pending, held.combat.pending);
   let a = ok(held, { type: 'choose', uid: held.combat.pending.hand[1].uid }), b = ok(back, { type: 'choose', uid: held.combat.pending.hand[1].uid });
   for (let i = 0; i < 3; i++) { assert.deepEqual(a, b); a = ok(a, { type: 'endTurn' }); b = ok(b, { type: 'endTurn' }); }
+  eq(validateRun(held), null);
+  assert.deepEqual([held.combat.pending.draw.length, held.combat.pending.discard.length], [2, 0], '抽牌堆 1、弃牌堆 4，抽 3 张途中洗牌');
   const bad = structuredClone(held); bad.combat.pending = null; assert.ok(validateRun(bad));
 });
 
@@ -257,7 +261,7 @@ test('禾铃开局 70 血、88 金、自己的牌组与遗物；未知角色被�
 
 test('第 2 版战斗中存档迁移后照常结算', () => {
   const now = door('lan', 'normal'), old = structuredClone(now);
-  old.v = 2; delete old.combat.buds; delete old.combat.pending; delete old.combat.n.blooms; delete old.combat.t.poisons; delete old.combat.t.blooms;
+  old.v = 2; delete old.stats.received; delete old.combat.n.taken; delete old.combat.n.healed; delete old.combat.buds; delete old.combat.pending; delete old.combat.n.blooms; delete old.combat.t.poisons; delete old.combat.t.blooms;
   const copy = JSON.stringify(old), up = migrateRun(old);
   eq(JSON.stringify(old), copy, '不改旧档原文'); eq(validateRun(up), null); assert.deepEqual(up, now);
   assert.deepEqual(ok(up, { type: 'endTurn' }), ok(now, { type: 'endTurn' }));

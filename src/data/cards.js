@@ -103,7 +103,8 @@ add('ling', 'vinetug', '甜藤牵绊', 1, 'skill', 'common', [{ op: 'weak', n: [
 add('ling', 'greenstamp', '绿邮戳', 1, 'attack', 'common', [
   { op: 'hit', n: [8, 12] }, { op: 'if', cond: 'letter', then: [{ op: 'bud', n: 3 }] }]);
 add('ling', 'lampmoth', '探灯蛾', 0, 'attack', 'common', [
-  { op: 'hit', n: [3, 5] }, { op: 'if', cond: 'poisoned', turnKey: 'lampmoth', then: [{ op: 'draw', n: 1 }] }]);
+  { op: 'hit', n: [3, 5] }, { op: 'if', cond: 'poisoned', turnKey: 'lampmoth', then: [{ op: 'draw', n: 1 }] }], {
+  note: '看的是命中时目标有没有中毒。把带毒的敌人击倒也照样抽牌，前提是场上还有别的敌人。击倒最后一个敌人时战斗立即结束，不再抽牌。原版与升级版的探灯蛾共用每回合 1 次的机会，打中没有中毒的目标不会用掉它。' });
 add('ling', 'seedpack', '种籽分装', 1, 'skill', 'common', [{ op: 'make', card: 'petal', n: [2, 3] }], { exhaust: true });
 /* 禾铃 · 精巧 */
 add('ling', 'earlybloom', '花期提早', [1, 0], 'skill', 'fine', [{ op: 'bud', n: 2 }, { op: 'bloom' }]);

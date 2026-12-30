@@ -7,7 +7,7 @@ import { ling } from './ling.js';
 const lan = wrap(`${shadow(108, 50)}
 <g class="a-tail"><path d="M92 112C60 118 34 140 14 178c14-2 22 2 26 10 10-6 20-6 28 2 6-12 16-20 30-22z" fill="url(#cape)"/>
 <path d="M88 124C64 134 46 152 34 180M94 134c-14 12-22 28-26 50" fill="none" stroke="#cdeaff" stroke-width="2.5"/>
-<path d="M14 178c14-2 22 2 26 10 10-6 20-6 28 2" fill="none" stroke="#f4bc58" stroke-width="5"/></g>
+<g class="hue c1"><path d="M13 180h8.500l-1 24-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M13 180h8.500l-1 24-3.500 5-3-5z" fill="#e8584f" stroke-width="2"/></g><g class="hue c2"><path d="M21 181h8.500l-1 30-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M21 181h8.500l-1 30-3.500 5-3-5z" fill="#f2913d" stroke-width="2"/></g><g class="hue c3"><path d="M29 184h8.500l-1 24-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M29 184h8.500l-1 24-3.500 5-3-5z" fill="#f6cf4a" stroke-width="2"/></g><g class="hue c4"><path d="M37 188h8.500l-1 30-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M37 188h8.500l-1 30-3.500 5-3-5z" fill="#7ccb6a" stroke-width="2"/></g><g class="hue c5"><path d="M45 184h8.500l-1 24-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M45 184h8.500l-1 24-3.500 5-3-5z" fill="#4fc0c0" stroke-width="2"/></g><g class="hue c6"><path d="M52 182h8.500l-1 30-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M52 182h8.500l-1 30-3.500 5-3-5z" fill="#4f94e0" stroke-width="2"/></g><g class="hue c7"><path d="M59 184h8.500l-1 24-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M59 184h8.500l-1 24-3.500 5-3-5z" fill="#7d74dc" stroke-width="2"/></g><g class="hue c8"><path d="M66 187h8.500l-1 30-3.500 5-3-5z" fill="#fff" fill-opacity=".85" stroke-width="1.800"/><path class="on" d="M66 187h8.500l-1 30-3.500 5-3-5z" fill="#c46fc8" stroke-width="2"/></g><path d="M14 178c14-2 22 2 26 10 10-6 20-6 28 2" fill="none" stroke="#f4bc58" stroke-width="5"/></g>
 <path d="M98 178l-6 40h-10c-6 0-8 8-2 8h30l2-46z" fill="#2f4a7d"/><path d="M120 178l6 40h24c6 0 6 8 0 8h-36l-8-46z" fill="#3c5c97"/>
 <path d="M80 212h30v14H78c-4-6-2-12 2-14zM118 212h28c10 2 12 10 6 14h-36z" fill="url(#wood)"/>
 <g class="a-body"><path d="M86 112c12-10 36-10 48 0l12 68c-24 12-52 12-70 2z" fill="url(#paper)"/>
@@ -56,6 +56,7 @@ const organship = wrap(`${shadow(170, 140)}
 <path d="M22 172l8 12 10-15 10 15 10-16 10 16 10-15 10 14 10-13" fill="#fff8e7"/><path d="M34 192c16-8 40-8 60 0" fill="#ff9d5c" stroke="none"/>
 <circle cx="78" cy="150" r="11" fill="#fff3b8"/><circle cx="75" cy="151" r="5" fill="#d95051" stroke="none"/><path d="M62 136l28 6" stroke-width="5"/></g>
 <path d="M210 206c18-2 32-8 46-18" fill="none" stroke="#e8b27c"/>
+<g class="p1"><path d="M80 128V70c18-38 108-46 130-6v64c-10-12-22-12-32 0-10-12-22-12-33 0-10-12-22-12-33 0-10-12-20-12-32 0z" fill="url(#lilac)"/><path d="M104 52c-4 22-4 46 0 66M138 42c-2 26-2 52 2 76M172 44c4 26 4 50 0 74" fill="none" stroke="#fff" stroke-opacity=".7"/><path d="M80 74c40-16 90-18 130-8" fill="none" stroke="#f4bc58" stroke-width="6"/></g>
 <g class="p2"><path d="M88 58C60 40 44 14 48-14c26 8 44 22 52 40 2-22 14-38 34-46 14 12 20 28 18 46 12-14 28-22 48-20 4 26-6 48-26 62z" fill="url(#coral)" fill-opacity=".9"/><path d="M96 52C78 34 66 14 60-4M128 46c-2-22 0-40 6-56M166 52c8-14 16-26 26-34" fill="none" stroke="#ffe0bf"/><path d="M34 118c-18-10-24-26-20-42M22 128C6 124-6 114-10 98" fill="none" stroke="#ff9d5c" stroke-width="6"/><circle cx="78" cy="150" r="17" fill="none" stroke="#ff9d5c" stroke-width="5"/></g>`, 330);
 
 const parasoldeer = wrap(`${shadow(116, 58)}
@@ -88,6 +89,7 @@ const clockstag = wrap(`${shadow(168, 112)}
 <g class="a-arm"><path d="M76 60C66 36 44 30 34 10M92 58c4-26 30-34 40-54M60 38L36 38M108 34l28 2M44 24L22 26M124 18l24-2" fill="none" stroke="#94583a" stroke-width="7"/>
 <g fill="url(#leaf)" stroke-width="2"><path d="M34 38c-10-8-18-6-22 2 8 6 16 4 22-2zM136 36c10-10 20-8 24 0-8 6-18 6-24 0zM24 26c-6-10-14-10-18-4 4 8 12 8 18 4zM146 16c6-10 16-10 20-4-4 8-14 8-20 4z"/></g>
 <circle cx="84" cy="34" r="22" fill="url(#coral)"/><g fill="url(#paper)" stroke-width="2"><circle cx="84" cy="34" r="14"/></g><path d="M84 34V24M84 34l7 3" stroke-width="2.500"/><g fill="#ffd976" stroke-width="2"><circle cx="34" cy="10" r="6"/><circle cx="132" cy="6" r="6"/></g></g>
+<g class="p1"><path d="M84 60C58 48 56 16 84 6c28 10 26 42 0 54z" fill="url(#leaf)"/><path d="M84 8v48M84 24c-8 2-12 8-14 14M84 24c8 2 12 8 14 14" fill="none" stroke="#e9f8cf" stroke-width="2.500"/><path d="M128 124l36 24M130 150l32-28" stroke="#5cae72" stroke-width="6"/></g>
 <g class="p2"><g class="a-spin"><circle cx="190" cy="66" r="54" fill="none" stroke="#f4bc58" stroke-width="6" stroke-dasharray="4 14"/><circle cx="190" cy="66" r="66" fill="none" stroke="#fff8e7" stroke-width="3"/><g fill="url(#coral)" stroke-width="2"><circle cx="190" cy="0" r="10"/><circle cx="256" cy="66" r="10"/><circle cx="190" cy="132" r="10"/><circle cx="124" cy="66" r="10"/></g><g fill="url(#gold)" stroke-width="2"><circle cx="237" cy="19" r="7"/><circle cx="237" cy="113" r="7"/><circle cx="143" cy="113" r="7"/><circle cx="143" cy="19" r="7"/></g></g><path d="M190 66V24M190 66l26 14" stroke="#c4832f" stroke-width="7"/><circle cx="190" cy="66" r="7" fill="url(#gold)"/></g>`, 310);
 
 const glassotter = wrap(`${shadow(112, 66)}
@@ -118,7 +120,25 @@ const sunloom = wrap(`${shadow(170, 136)}
 <g class="a-spin"><g fill="url(#gold)">${Array.from({ length: 12 }, (_, i) => `<path d="M160 60l10-24 10 24z" transform="rotate(${i * 30} 170 122)"/>`).join('')}</g></g>
 <g class="a-body"><circle cx="170" cy="122" r="54" fill="url(#sun)"/><circle cx="170" cy="122" r="44" fill="none" stroke="#e8952f" stroke-width="2"/></g>
 <g class="a-head"><path d="M136 116c8-12 20-12 28 0-8 10-20 10-28 0zM178 116c8-12 20-12 28 0-8 10-20 10-28 0z" fill="#fff"/><circle cx="149" cy="115" r="5.500" fill="#5b2140" stroke="none"/><circle cx="191" cy="115" r="5.500" fill="#5b2140" stroke="none"/><path d="M132 98l30 6M208 98l-30 6" stroke-width="5"/><path d="M150 146c12 8 28 8 40 0" fill="none" stroke-width="4"/></g>
+<g class="p1"><path d="M54 70h84c-8 40-26 84-46 124-14-10-24-8-38 0z" fill="url(#night)"/><path d="M286 70h-84c8 40 26 84 46 124 14-10 24-8 38 0z" fill="url(#night)"/><path d="M76 74c-2 40-6 78-12 110M106 74c-6 40-16 76-28 108M264 74c2 40 6 78 12 110M234 74c6 40 16 76 28 108" fill="none" stroke="#8f8bdc" stroke-width="2.500"/><g fill="#fff3b8" stroke="none"><path d="M84 104l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM70 150l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM256 100l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM270 152l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></g></g>
 <g class="p2" fill="none"><g class="a-spin"><g stroke="#ffe08a" stroke-width="7">${Array.from({ length: 16 }, (_, i) => `<path d="M170 ${i % 2 ? 26 : 12}V40" transform="rotate(${i * 22.5} 170 122)"/>`).join('')}</g><circle cx="170" cy="122" r="80" stroke="#fff8d8" stroke-width="4" stroke-dasharray="20 12"/></g><path d="M128 100l34 8M212 100l-34 8" stroke="#d95051" stroke-width="7"/></g>
 <g class="a-arm"><path d="M62 128C40 118 18 124 6 142" fill="none" stroke="#5a4a8a" stroke-width="9"/><path d="M-2 138l24-12 8 26-26 8z" fill="url(#coral)"/><path d="M18 142c30 18 70 10 100-14" fill="none" stroke="#d95051" stroke-width="2.500"/></g>`, 340);
 
-export const ACTORS = { lan, ling, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom, ...FOES };
+/** 各部件的旋转轴，写在各自画布坐标里：颈、肩、尾根与着地点。动作只绕这些点转，脚底不会离地。 */
+const PIVOTS = {
+  lan: { head: [110, 110], arm: [138, 126], tail: [92, 116], body: [110, 186] }, ling: { head: [110, 108], arm: [140, 126], tail: [76, 110], body: [110, 192] },
+  windbun: { tail: [168, 160], body: [110, 226], arm: [104, 194] }, saltconch: { tail: [150, 210], head: [66, 200], arm: [46, 190], body: [140, 206] },
+  foldfinch: { tail: [150, 150], head: [84, 134], arm: [112, 136], body: [108, 198] }, bellorb: { tail: [110, 76], body: [110, 220], head: [110, 150], arm: [110, 180] },
+  tideidol: { head: [111, 92], arm: [60, 108], tail: [160, 108], body: [112, 202] }, mistbeak: { tail: [160, 100], head: [100, 114], arm: [120, 180], body: [120, 180] },
+  organship: { head: [144, 122], arm: [108, 150], tail: [236, 118], body: [170, 222] }, parasoldeer: { head: [90, 146], arm: [66, 78], tail: [172, 142], body: [116, 178] },
+  jadebox: { tail: [172, 140], head: [112, 132], arm: [112, 132], body: [112, 210] }, dewweaver: { tail: [150, 190], head: [90, 150], arm: [60, 158], body: [130, 206] },
+  nightbloom: { tail: [112, 216], body: [112, 84], head: [110, 150], arm: [58, 128] }, louverwarden: { tail: [152, 140], arm: [70, 140], head: [112, 84], body: [112, 196] },
+  hangbloom: { tail: [116, 0], body: [116, 46], head: [116, 130], arm: [116, 138] }, clockstag: { tail: [262, 124], head: [112, 130], arm: [84, 60], body: [170, 180] },
+  glassotter: { tail: [158, 196], head: [104, 124], arm: [76, 150], body: [112, 214] }, daysketcher: { tail: [150, 110], head: [114, 118], arm: [84, 128], body: [114, 128] },
+  lightfin: { tail: [168, 140], head: [80, 140], arm: [90, 130], body: [100, 140] }, silkmoth: { tail: [124, 130], arm: [96, 130], body: [110, 160], head: [110, 110] },
+  skyferry: { tail: [125, 112], head: [125, 112], arm: [125, 112], body: [125, 112] }, bookwhale: { tail: [252, 150], head: [140, 150], arm: [84, 190], body: [140, 222] },
+  sunloom: { tail: [170, 216], head: [170, 122], arm: [62, 128], body: [170, 122] },
+};
+const jointed = all => Object.fromEntries(Object.entries(all).map(([id, svg]) => [id, svg.replace(/<g class="a-(head|arm|tail|body)">/g, (m, k) => `<g class="a-${k}" style="transform-origin:${PIVOTS[id][k][0]}px ${PIVOTS[id][k][1]}px">`)]));
+
+export const ACTORS = jointed({ lan, ling, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom, ...FOES });

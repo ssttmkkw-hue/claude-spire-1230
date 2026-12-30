@@ -7,7 +7,8 @@ import { ENEMY_LIST, GROUPS } from '../src/data/enemies.js';
 import { RELIC_LIST } from '../src/data/relics.js';
 import { POTION_LIST } from '../src/data/potions.js';
 import { EVENTS, EVENT_LIST } from '../src/data/events.js';
-import { Store, validateRun } from '../src/save.js';
+import { Store } from '../src/save.js';
+import { validateRun } from '../src/validate.js';
 import { playRun } from './simulate.mjs';
 
 const eq = assert.equal;
@@ -403,9 +404,9 @@ test('第 1 版存档迁移后可以继续', () => {
   const run = newRun({ seed: 'old' });
   Object.assign(run, { v: 1, phase: 'map', map: templateMap(1) });
   for (const k of ['charter', 'enc', 'events', 'lastLog']) delete run[k];
-  delete run.stats.charters; delete run.map.fixed;
+  delete run.stats.charters; delete run.stats.received; delete run.map.fixed;
   run.path = [{ act: 1, floor: 1, id: '1-1-m', type: 'normal', foe: 'windbun', turns: 3, receives: 1 }, { act: 1, floor: 2, id: '1-2-r', type: 'event', event: 'twins' }];
-  run.at = '1-2-r';
+  run.at = '1-2-r'; run.floor = 2;
   const st = fakeStorage(), store = new Store(st);
   st.setItem('fengji.run', JSON.stringify({ v: 1, meta: { ms: 9 }, run }));
   const back = store.load();

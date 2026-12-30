@@ -5,12 +5,13 @@ import { EVENTS } from '../data/events.js';
 import { CHARTERS, NODE } from '../data/acts.js';
 import { nodeById, reachable } from '../core/map.js';
 import { MIN_DECK, optionBlocked, removePrice, sleepAmount, canUpgrade, charterOpen, charterMet, charterTargets } from '../core/run.js';
+import { foesOf, postcard } from '../core/postcard.js';
 import { ACTORS } from '../art/actors.js';
 import { harbor, SCENES, VIGNETTES } from '../art/scenes.js';
 import { icon, nodeIcon, potionIcon, relicIcon } from '../art/icons.js';
 import { ACTS, CARDS, POTIONS, RELICS, btn, cardHtml, charterTag, esc, relicImpact, sortDeck, topbar } from './view.js';
 
-const frame = (run, cls, body, opts) => `<main class="screen page ${cls} act${run.act}"><div class="backdrop">${SCENES[run.act]}</div>${topbar(run, opts)}<div class="body">${body}</div></main>`;
+const frame = (run, cls, body, opts) => `<main class="screen page ${cls} act${run.act}"><div class="backdrop" data-scene="act${run.act}">${SCENES[run.act]}</div>${topbar(run, opts)}<div class="body">${body}</div></main>`;
 
 export function title(app) {
   const saved = app.saved;
@@ -28,7 +29,7 @@ export function title(app) {
 
 export function select(app) {
   const c = CHARACTERS[app.char], r = RELICS[c.relic];
-  return `<main class="screen select"><div class="backdrop">${SCENES[1]}</div>
+  return `<main class="screen select"><div class="backdrop" data-scene="act1">${SCENES[1]}</div>
     <div class="body"><header class="head">${btn('返回', 'title', { cls: 'quiet' })}<h1>谁来送这趟信</h1></header>
     <div class="crew" role="group" aria-label="选择送信人">${Object.values(CHARACTERS).map(k => `<button class="mate" data-do="pickChar" data-char="${k.id}" aria-pressed="${k.id === c.id}"><span class="face">${ACTORS[k.id]}</span><b>${k.name}</b><small>${k.title}</small></button>`).join('')}</div>
     <div class="dossier"><div class="portrait">${ACTORS[c.id]}</div><div class="bio">
@@ -98,16 +99,22 @@ export function delivery(run) {
 export function reward(run) {
   const r = run.reward;
   const rows = [`<div class="gain">${icon('gold')}<b>得到 ${r.gold} 金</b>${r.relicGold ? `<small>遗物已集齐，其中 ${r.relicGold} 金为补偿</small>` : ''}</div>`];
-  if (r.relics.length) {
-    rows.push(`<section><h2>${r.kind === 'boss' ? '选一件航标遗物' : '精英留下的遗物'}</h2><div class="choices">${r.relics.map((id, i) => `<button class="pick" data-do="takeRelic" data-index="${i}">${relicIcon(id)}<b>${RELICS[id].name}</b><span>${RELICS[id].text}</span>${relicImpact(run, id) ? `<span class="impact">${relicImpact(run, id)}</span>` : ''}</button>`).join('')}</div></section>`);
-  } else if (r.relicDone) rows.push(`<p class="tick">已收下“${RELICS[r.relicDone].name}”</p>`);
+  // 首领奖励分两步：先定稀有牌，再看航标对新牌组的影响。
+  const boss = r.kind === 'boss', cards = [], relics = [];
+  if (boss) rows.push(`<ol class="steps"><li class="${r.cards ? 'now' : 'done'}">第一步　稀有牌</li><li class="${r.cards ? '' : r.relics.length ? 'now' : 'done'}">第二步　航标遗物</li></ol>`);
+  if (boss && r.cards) relics.push(`<p class="dimtext">选好或跳过稀有牌后，再从 ${r.relics.length} 件航标遗物里选。</p>`);
+  else if (r.relics.length) {
+    relics.push(`<section><h2>${boss ? '选一件航标遗物' : '精英留下的遗物'}</h2><div class="choices">${r.relics.map((id, i) => `<button class="pick" data-do="takeRelic" data-index="${i}">${relicIcon(id)}<b>${RELICS[id].name}</b><span>${RELICS[id].text}</span>${relicImpact(run, id) ? `<span class="impact">${relicImpact(run, id)}</span>` : ''}</button>`).join('')}</div>${boss ? btn('一件也不拿', 'skipRelic', { cls: 'quiet' }) : ''}</section>`);
+  } else if (r.relicDone) relics.push(`<p class="tick">${r.relicDone === 'skip' ? '没有拿航标遗物' : `已收下“${RELICS[r.relicDone].name}”`}</p>`);
+  if (!boss) rows.push(...relics);
   if (r.potion) {
     const full = !run.potions.includes(null);
     rows.push(`<section><h2>一瓶药水</h2><div class="choices"><button class="pick" data-do="takePotion">${potionIcon(r.potion)}<b>${POTIONS[r.potion].name}</b><span>${POTIONS[r.potion].text}${full ? '<br>药水槽已满，需要换掉一瓶。' : ''}</span></button></div></section>`);
   } else if (r.potionDone) rows.push(`<p class="tick">已收下“${POTIONS[r.potionDone].name}”</p>`);
   if (r.cards) {
-    rows.push(`<section><h2>${r.kind === 'boss' ? '选一张稀有牌' : '选一张牌加入牌组'}</h2><div class="cards">${r.cards.map((c, i) => cardHtml(c, `data-do="takeCard" data-index="${i}"`)).join('')}</div>${btn('一张也不拿', 'skipCard', { cls: 'quiet' })}</section>`);
-  } else rows.push(`<p class="tick">${r.cardDone === 'skip' ? '没有拿牌，牌组保持精简' : `“${CARDS[r.cardDone].name}”已加入牌组`}</p>`);
+    cards.push(`<section><h2>${boss ? '选一张稀有牌' : '选一张牌加入牌组'}</h2><div class="cards">${r.cards.map((c, i) => cardHtml(c, `data-do="takeCard" data-index="${i}"`)).join('')}</div>${btn('一张也不拿', 'skipCard', { cls: 'quiet' })}</section>`);
+  } else cards.push(`<p class="tick">${r.cardDone === 'skip' ? '没有拿牌，牌组保持精简' : `“${CARDS[r.cardDone].name}”已加入牌组`}</p>`);
+  rows.push(...cards, ...(boss ? relics : []));
   const left = !!(r.cards || r.relics.length || r.potion);
   return frame(run, 'reward', `<div class="panel wide"><header class="head"><h1>${r.kind === 'boss' ? `${ACTS[run.act - 1].station}重新转动` : '拦路的幻兽退开了'}</h1></header>${rows.join('')}<footer>${btn('本场战斗记录', 'log', { cls: 'quiet' })}${btn(left ? '离开，剩下的不要了' : '继续航行', 'leaveReward', { cls: left ? '' : 'gold big' })}</footer></div>`);
 }
@@ -153,33 +160,14 @@ export function interlude(run) {
   return `<main class="screen interlude"><div class="backdrop">${harbor(run.interlude.from)}</div><div class="panel letterpaper"><p class="no">${old.name} → ${a.name}</p><h1>${old.station}亮了</h1><p>${old.name}的屋顶一盏接一盏地亮起来。有人站在窗边，朝你的船挥了很久的手。</p>${run.interlude.healed ? `<p>你在灯光里歇了一会儿，回复 <b>${run.interlude.healed}</b> 生命，现在 ${run.hp}/${run.maxHp}。</p>` : ''}<p>前面是${a.name}。${a.line}</p>${btn(`驶入${a.name}`, 'sail', { cls: 'gold big' })}</div></main>`;
 }
 
-const foesOf = p => p.foes.map(id => ENEMIES[id].name).join('和');
-
-/** 明信片正文只写真实发生过的事，缺项改写为经过的战斗。 */
-function postcard(run) {
-  const s = run.stats, win = run.result === 'win', lines = [];
-  const mem = s.memories.at(-1), top = Object.entries(s.mailed).sort((a, b) => b[1] - a[1])[0];
-  const beaten = run.path.filter(p => p.turns && !(p === run.path.at(-1) && !win)).at(-1);
-  if (mem) lines.push(`路过${ACTS[mem.act - 1].name}时，我${mem.text}。`);
-  else if (beaten) lines.push(`在${ACTS[beaten.act - 1].name}，我送走了${foesOf(beaten)}，花了 ${beaten.turns} 个回合。`);
-  if (top) lines.push(`寄给自己最多的一封是“${CARDS[top[0]].name}”，一共 ${top[1]} 次，每次都准时到了。`);
-  else lines.push('这一程我没有给自己寄过信，下次想试试。');
-  const deed = s.charters.at(-1);
-  if (deed) lines.push(deed.ok ? `${ACTS[deed.act - 1].name}那封${CHARTERS[deed.kind].name}委托，我赶在第 9 层交到了。` : `${ACTS[deed.act - 1].name}那封${CHARTERS[deed.kind].name}委托没赶上，他们说平安就好。`);
-  if (win) lines.push('悬日织梦机松开最后一根线，三座风站都转起来了。屋顶上全是灯。', '天亮以后，记得开窗。');
-  else if (s.abandoned) lines.push('我在半路调了头。信还在船上，换个日子再送。');
-  else if (s.lastHit) lines.push(`最后是${s.lastHit.source}拦住了我。信都还干着，请等下一班船。`);
-  return lines;
-}
-
 export function over(run, meta) {
   const win = run.result === 'win', s = run.stats, last = run.path.at(-1), hit = s.lastHit;
   const mins = Math.max(1, Math.round((meta.ms || 0) / 60000));
   const damage = Object.entries(s.damage).sort((a, b) => b[1] - a[1]);
   const path = [1, 2, 3].map(n => [n, run.path.filter(p => p.act === n)]).filter(([, l]) => l.length);
-  return `<main class="screen over ${win ? 'win' : 'lose'}"><div class="backdrop">${harbor(win ? 3 : run.act - 1)}</div><div class="body">
-    <article class="postcard"><div class="pc-text"><p class="no">${win ? '归航明信片' : '未寄达的明信片'}</p><h1>${win ? '信都送到了' : '船先靠岸歇一歇'}</h1>${postcard(run).map(l => `<p>${esc(l)}</p>`).join('')}<p class="sign">${CHARACTERS[run.char].name}　${win ? '写于晴屿的清晨' : `写于${ACTS[run.act - 1].name}第 ${run.floor} 层`}</p></div>
-      <div class="pc-side"><div class="postmark">${icon('letter')}<span>${win ? '已送达' : '待续寄'}</span></div><dl><dt>用时</dt><dd>约 ${mins} 分钟</dd><dt>走到</dt><dd>第 ${run.act} 幕第 ${run.floor} 层</dd><dt>战斗</dt><dd>胜 ${s.wins} 场</dd><dt>寄信</dt><dd>${s.mails} 次，收信 ${s.receives} 次</dd><dt>种子</dt><dd class="seedval">${esc(run.seed)}</dd></dl></div></article>
+  return `<main class="screen over ${win ? 'win' : 'lose'}"><div class="backdrop">${harbor(win ? 3 : run.act - 1)}</div><div class="body">${win ? '<p class="cheer">归航<small>风站一座接一座亮了起来</small></p>' : ''}
+    <article class="postcard"><div class="pc-text"><p class="no">${win ? '归航明信片' : '未寄达的明信片'}</p><h1>${win ? '三座风站都亮了' : '船先靠岸歇一歇'}</h1>${postcard(run).map(l => `<p>${esc(l)}</p>`).join('')}<p class="sign">${CHARACTERS[run.char].name}　${win ? '写于晴屿的清晨' : `写于${ACTS[run.act - 1].name}第 ${run.floor} 层`}</p></div>
+      <div class="pc-side"><div class="postmark">${icon('letter')}<span>${win ? '已归航' : '待续寄'}</span></div><dl><dt>用时</dt><dd>约 ${mins} 分钟</dd><dt>走到</dt><dd>第 ${run.act} 幕第 ${run.floor} 层</dd><dt>战斗</dt><dd>胜 ${s.wins} 场</dd><dt>寄信</dt><dd>寄出 ${s.mails} 封，收到 ${s.receives} 封</dd><dt>种子</dt><dd class="seedval">${esc(run.seed)}</dd></dl></div></article>
     <div class="acts">${btn('换一片云海', 'select', { cls: 'gold big' })}${btn('同一种子再来', 'retry')}${btn('回到标题', 'title', { cls: 'quiet' })}</div>
     <section class="panel wide">
       ${!win && hit ? `<h2>最后一次失血</h2><p>第 ${hit.turn} 回合，${esc(hit.source)}造成 ${hit.dmg} 点${hit.absorbed ? `，格挡吸收 ${hit.absorbed}` : ''}，失去 ${hit.lost} 生命。</p>` : ''}
