@@ -6,6 +6,7 @@ export function scene({ hand = [], draw = [], discard = [], enemies = ['windbun'
   const run = newRun({ seed: 'test' });
   run.relics = relics.map(id => ({ id }));
   run.phase = 'combat';
+  run.charter = { kind: 'plain', nodes: [], state: 'open' };
   Battle.start(run, 'normal', enemies);
   const c = run.combat;
   const make = k => (typeof k === 'string' ? { uid: run.nextUid++, id: k.replace('+', ''), up: k.endsWith('+'), src: null } : { uid: run.nextUid++, up: false, src: null, ...k });

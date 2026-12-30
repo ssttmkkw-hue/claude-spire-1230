@@ -2,13 +2,14 @@
 import { CARDS, CHARACTERS, pool } from '../data/cards.js';
 import { RELICS, RELIC_LIST } from '../data/relics.js';
 import { POTIONS, POTION_LIST } from '../data/potions.js';
-import { ENEMY_LIST, ENEMIES } from '../data/enemies.js';
+import { ENEMY_LIST, ENEMIES, GROUPS } from '../data/enemies.js';
+import { CHARTERS, CHARTER_FLOOR } from '../data/acts.js';
 import { EVENTS, EVENT_LIST } from '../data/events.js';
 import { Battle, RuleError, LimitError, need } from './combat.js';
-import { buildMap, nodeById, reachable } from './map.js';
-import { between, choose, createStreams, roll, sample, weighted } from './rng.js';
+import { buildMap, nodeById, reachable, routesFrom } from './map.js';
+import { between, choose, createStreams, roll, sample, shuffle, weighted } from './rng.js';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 export const CARD_PRICE = { common: 42, fine: 68, rare: 105 };
 export const RELIC_PRICE = { common: 118, rare: 162 };
 export const POTION_PRICE = 38;
@@ -19,15 +20,27 @@ export function newRun({ seed, char = 'lan', runId = 'run' }) {
   const who = CHARACTERS[char];
   const run = {
     v: SAVE_VERSION, runId, seed: String(seed), char, diff: 'fair', rev: 0, nextUid: 1,
-    act: 1, floor: 0, at: null, phase: 'map', result: null,
+    act: 1, floor: 0, at: null, phase: 'charter', result: null,
     hp: who.hp, maxHp: who.hp, gold: 88, removals: 0,
     deck: [], relics: [{ id: who.relic }], potions: [null, null],
-    rng: createStreams(seed), map: buildMap(1), path: [],
+    rng: createStreams(seed), map: null, path: [],
+    charter: null, enc: null, events: [], lastLog: [],
     combat: null, reward: null, shop: null, event: null, rest: null, interlude: null,
-    stats: { plays: 0, mails: 0, receives: 0, mailed: {}, damage: {}, lastHit: null, wins: 0, memories: [], picks: [] },
+    stats: { plays: 0, mails: 0, receives: 0, mailed: {}, damage: {}, lastHit: null, wins: 0, memories: [], picks: [], charters: [] },
   };
   for (const id of who.deck) addCard(run, id);
+  openAct(run);
   return run;
+}
+
+/** 进入一幕：重绘海图，排好前两场遭遇，换一批事件，等待选委托。 */
+function openAct(run) {
+  run.floor = 0;
+  run.at = null;
+  run.map = buildMap(run, run.act);
+  run.enc = { queue: shuffle(run, 'encounter', [0, 1]), last: null, elites: [] };
+  run.events = EVENT_LIST.filter(e => e.act === run.act).map(e => e.id);
+  run.charter = null;
 }
 
 export function act(run, action) {
@@ -73,7 +86,12 @@ function transformPool(card) {
 /** 选牌界面与规则共用的不可选原因，可选返回 null。 */
 export function pickReason(mode, card, run) {
   const def = CARDS[card.id];
-  if (mode === 'upgrade') return canUpgrade(card) ? null : '已经升级过了';
+  if (mode === 'upgrade' || mode === 'upgradeBasic' || mode === 'charter') {
+    if (!canUpgrade(card)) return '已经升级过了';
+    if (mode === 'upgradeBasic' && def.rarity !== 'basic') return '只收基础牌';
+    return mode === 'charter' && def.rarity === 'basic' ? '基础牌不在委托范围内' : null;
+  }
+  if (mode === 'copy') return def.rarity === 'rare' ? '稀有牌不能复制' : null;
   if (mode === 'remove') return run && run.deck.length <= MIN_DECK ? `牌组至少保留 ${MIN_DECK} 张` : null;
   if (!transformPool(card).length) return `没有其他同稀有度的${def.pool === 'shared' ? '公用' : ''}牌可换`;
   if (mode === 'transformBasic') {
@@ -83,13 +101,13 @@ export function pickReason(mode, card, run) {
   return null;
 }
 
-function transformCard(run, uid, mode = 'transform') {
+function transformCard(run, uid, mode = 'transform', upgrade = false) {
   const card = deckCard(run, uid);
   const why = pickReason(mode, card, run);
   need(!why, why);
   const to = choose(run, 'transform', transformPool(card));
   run.deck.splice(run.deck.indexOf(card), 1);
-  addCard(run, to.id, card.up);
+  addCard(run, to.id, card.up || upgrade);
   return { from: card.id, to: to.id };
 }
 
@@ -145,19 +163,75 @@ function enterNode(run, node, ev) {
   const entry = { act: run.act, floor: node.floor, id: node.id, type: node.type };
   run.path.push(entry);
   if (['normal', 'elite', 'boss'].includes(node.type)) {
-    const foe = choose(run, 'encounter', ENEMY_LIST.filter(e => e.act === run.act && e.tier === node.type));
-    entry.foe = foe.id;
+    entry.foes = pickFoes(run, node.type);
+    entry.hp = run.hp;
     run.phase = 'combat';
-    Battle.start(run, node.type, [foe.id], ev);
+    Battle.start(run, node.type, entry.foes, ev);
     settleBattle(run);
   } else if (node.type === 'shop') openShop(run);
-  else if (node.type === 'rest') { run.phase = 'rest'; run.rest = { done: null }; }
-  else {
-    const def = choose(run, 'event', EVENT_LIST.filter(e => e.act === run.act));
+  else if (node.type === 'rest') {
+    if (node.floor === CHARTER_FLOOR && run.charter?.state === 'open') { settleCharter(run); run.phase = 'delivery'; } else openRest(run);
+  } else {
+    if (!run.events.length) run.events = EVENT_LIST.filter(e => e.act === run.act).map(e => e.id);
+    const def = EVENTS[choose(run, 'event', run.events)];
+    run.events = run.events.filter(id => id !== def.id);
     entry.event = def.id;
     run.phase = 'event';
-    run.event = { id: def.id, roll: def.prepare(run, helpers(run)), echo: null };
+    run.event = { id: def.id, roll: def.prepare?.(run, helpers(run)) || {}, echo: null };
   }
+}
+
+function openRest(run) { run.phase = 'rest'; run.rest = { done: null }; }
+
+/** 普通战前两场各用一次前两组，之后排除上一组再抽。精英优先未遇者。 */
+function pickFoes(run, tier) {
+  if (tier === 'normal') {
+    const { enc } = run, groups = GROUPS[run.act];
+    const i = enc.queue.length ? enc.queue.shift() : choose(run, 'encounter', groups.map((_, k) => k).filter(k => k !== enc.last));
+    enc.last = i;
+    return [...groups[i]];
+  }
+  const all = ENEMY_LIST.filter(e => e.act === run.act && e.tier === tier).map(e => e.id);
+  const fresh = all.filter(id => !run.enc.elites.includes(id));
+  const id = choose(run, 'encounter', fresh.length ? fresh : all);
+  if (tier === 'elite') run.enc.elites.push(id);
+  return [id];
+}
+
+/* ---------- 委托 ---------- */
+
+export const charterTargets = run => run.deck.filter(c => !pickReason('charter', c, run));
+export const charterMet = ch => ch.nodes.length >= CHARTERS[ch.kind].need;
+
+/** 战斗胜利时凭节点编号记一次。首领战不计入。 */
+function noteCharter(run, node, receives) {
+  const ch = run.charter;
+  if (!ch || ch.state !== 'open' || node.floor >= CHARTER_FLOOR || !receives || ch.nodes.includes(node.id)) return;
+  if (ch.kind === 'gold' && node.type !== 'elite') return;
+  ch.nodes.push(node.id);
+}
+
+/** 抵达第 9 层时核验，仅一次。金笺有可选目标时停在 ready，等玩家选牌。 */
+function settleCharter(run) {
+  const ch = run.charter, ok = charterMet(ch);
+  if (!ok) ch.state = 'missed';
+  else if (ch.kind === 'gold' && charterTargets(run).length) ch.state = 'ready';
+  else {
+    ch.state = 'done';
+    ch.gold = ch.kind === 'gold' ? 40 : 32;
+    run.gold += ch.gold;
+  }
+  run.stats.charters.push({ act: run.act, kind: ch.kind, ok });
+}
+
+/** 从给定节点继续走，委托是否还有可能完成。starts 为下一步的节点编号。 */
+export function charterOpen(run, starts = reachable(run)) {
+  const ch = run.charter;
+  if (!ch || ch.state !== 'open') return false;
+  const left = CHARTERS[ch.kind].need - ch.nodes.length;
+  if (left <= 0) return true;
+  return routesFrom(run.map, starts.map(id => nodeById(run.map, id))).some(route =>
+    route.filter(n => n.floor < CHARTER_FLOOR && (n.type === 'elite' || (ch.kind === 'plain' && n.type === 'normal'))).length >= left);
 }
 
 function battle(run, ev) {
@@ -171,9 +245,17 @@ function settleBattle(run) {
   const last = run.path.at(-1);
   last.turns = c.turn;
   last.receives = c.n.receives;
+  last.lost = last.hp - run.hp;
+  run.lastLog = c.log.slice(-60);
   run.combat = null;
   if (c.result === 'lose') { finish(run, 'lose'); return; }
   run.stats.wins++;
+  noteCharter(run, last, c.n.receives);
+  if (c.n.receives >= 3 && run.relics.some(r => r.id === 'amberpost')) {
+    const n = Math.min(5, run.maxHp - run.hp);
+    run.hp += n;
+    run.lastLog.push({ turn: c.turn, text: `“琥珀邮筒”触发，回复 ${n} 生命` });
+  }
   if (c.kind === 'boss' && run.act === 3) { finish(run, 'win'); return; }
   run.phase = 'reward';
   run.reward = buildReward(run, c.kind);
@@ -226,10 +308,22 @@ function openShop(run) {
   };
 }
 
-export function sleepAmount(run) {
+/** 安睡回复量，未计当前缺失的生命。 */
+export function sleepBase(run) {
   let n = Math.ceil((run.maxHp * 28) / 100);
+  if (run.relics.some(r => r.id === 'portcushion')) n += 6;
   if (run.relics.some(r => r.id === 'dawnport')) n = Math.ceil(n / 2);
-  return Math.min(n, run.maxHp - run.hp);
+  return n;
+}
+export const sleepAmount = run => Math.min(sleepBase(run), run.maxHp - run.hp);
+
+function chosen(run, uids, mode) {
+  need(uids.length && new Set(uids).size === uids.length, '请先选牌');
+  return uids.map(uid => {
+    const card = deckCard(run, uid), why = pickReason(mode, card, run);
+    need(!why, why);
+    return card;
+  });
 }
 
 function helpers(run) {
@@ -238,7 +332,26 @@ function helpers(run) {
     roll: (stream, n) => roll(run, stream, n),
     samplePotions: (stream, n) => sample(run, stream, POTION_LIST, n).map(p => p.id),
     sampleRelic: (stream, rarity) => pickRelic(run, stream, rarity),
-    transform: (uid, mode) => transformCard(run, uid, mode),
+    sampleCard: (stream, rarity) => choose(run, stream, pool(run.char, rarity)).id,
+    transform: (uid, mode, upgrade) => transformCard(run, uid, mode, upgrade),
+    /** 逐张核验后再改动，返回牌名。 */
+    upgrade: (uids, mode) => chosen(run, uids, mode).map(c => { c.up = true; return CARDS[c.id].name; }),
+    remove: (uids, min, max) => {
+      const list = chosen(run, uids, 'remove');
+      need(list.length >= min && list.length <= max, `请选 ${min === max ? min : `${min} 至 ${max}`} 张牌`);
+      need(run.deck.length - list.length >= MIN_DECK, `牌组至少保留 ${MIN_DECK} 张`);
+      run.deck = run.deck.filter(c => !list.includes(c));
+      return list.map(c => CARDS[c.id].name);
+    },
+    copy: uid => { const [c] = chosen(run, [uid], 'copy'); addCard(run, c.id, c.up); return CARDS[c.id].name; },
+    addCard: (id, up) => addCard(run, id, up),
+    takePotion: slot => {
+      const id = run.potions[slot];
+      need(id, '请先选一瓶药水');
+      run.potions[slot] = null;
+      return id;
+    },
+    heal: n => { const got = Math.min(n, run.maxHp - run.hp); run.hp += got; return got; },
     pay: n => pay(run, n),
     gainGold: n => { run.gold += n; },
     addPotion: (id, slot) => addPotion(run, id, slot),
@@ -259,6 +372,25 @@ export const optionBlocked = (run, opt) => opt.blocked?.(run, helpers(run), run.
 const inPhase = (run, phase) => need(run.phase === phase, '现在不能这样做');
 
 const HANDLERS = {
+  charter(run, a) {
+    inPhase(run, 'charter');
+    need(Object.hasOwn(CHARTERS, a.kind), '没有这封委托');
+    run.charter = { kind: a.kind, nodes: [], state: 'open' };
+    run.phase = 'map';
+  },
+  deliver(run, a) {
+    inPhase(run, 'delivery');
+    need(run.charter.state === 'ready', '这封委托已经交付过了');
+    const [card] = chosen(run, [a.uid], 'charter');
+    card.up = true;
+    run.charter.card = card.id;
+    run.charter.state = 'done';
+  },
+  leaveDelivery(run) {
+    inPhase(run, 'delivery');
+    need(run.charter.state !== 'ready', '先选一张要升级的牌');
+    openRest(run);
+  },
   travel(run, a, ev) {
     inPhase(run, 'map');
     need(reachable(run).includes(a.node), '这里还到不了');
@@ -314,12 +446,10 @@ const HANDLERS = {
     run.hp += healed;
     run.interlude = { from: run.act, healed };
     run.act++;
-    run.floor = 0;
-    run.at = null;
-    run.map = buildMap(run.act);
+    openAct(run);
     run.phase = 'interlude';
   },
-  sail(run) { inPhase(run, 'interlude'); run.interlude = null; run.phase = 'map'; },
+  sail(run) { inPhase(run, 'interlude'); run.interlude = null; run.phase = 'charter'; },
 
   buyCard(run, a) {
     inPhase(run, 'shop');

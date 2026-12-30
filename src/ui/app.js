@@ -1,6 +1,6 @@
 import { act, newRun, pickReason, SAVE_VERSION } from '../core/run.js';
 import { CHARACTERS } from '../data/cards.js';
-import { ENEMIES } from '../data/enemies.js';
+import { ENEMIES, movesOf, phaseLine } from '../data/enemies.js';
 import { EVENTS } from '../data/events.js';
 import { GLOSSARY } from '../data/acts.js';
 import { DEFS } from '../art/defs.js';
@@ -63,9 +63,9 @@ function render({ keep = false } = {}) {
   else if (app.screen === 'select') root.innerHTML = S.select(app);
   else if (run.phase === 'combat') combat.mount();
   else root.innerHTML = run.phase === 'over' ? S.over(run, app.meta) : S[run.phase](run, app);
-  if (app.screen === 'run' && run.phase === 'map') {
+  if (app.screen === 'run' && ['map', 'charter'].includes(run.phase)) {
     const sc = $('.scroller', root), at = $('.node.picked', root) || $('.node.can', root);
-    if (at) sc.scrollTop = at.offsetTop - sc.clientHeight * 0.62;
+    sc.scrollTop = at ? at.offsetTop - sc.clientHeight * 0.62 : sc.scrollHeight;
   } else if (y) $('.body', root).scrollTop = y;
   window.scrollTo(0, 0);
 }
@@ -94,12 +94,12 @@ function confirmSheet(head, text, label, fn) {
   sheetPick = { fn };
 }
 
-/** 选牌：先看差异，再确认，关闭即取消。 */
-function pickCard({ head, mode, note, fn }) {
+/** 选牌：先看差异，再确认，关闭即取消。count 大于 1 时可多选，fn 收到编号数组。 */
+function pickCard({ head, mode, note, fn, count = [1, 1] }) {
   const { run } = app;
   openSheet(head, `<p>${note}</p><div class="cards">${sortDeck(run.deck).map(c => { const why = pickReason(mode, c, run); return `<div class="ware">${cardHtml(c, `data-do="pickCard" data-uid="${c.uid}"`, { disabled: why })}${why ? `<em>${why}</em>` : ''}</div>`; }).join('')}</div>`,
-    `<div class="compare" aria-live="polite"><span>还没有选牌</span></div>${btn('确认', 'sheetConfirm', { cls: 'gold', off: '先选一张牌' })}`, 'large');
-  sheetPick = { mode, fn, uid: null };
+    `<div class="compare" aria-live="polite"><span>还没有选牌</span></div>${btn('确认', 'sheetConfirm', { cls: 'gold', off: '先选牌' })}`, 'large');
+  sheetPick = { mode, fn, uids: [], min: count[0], max: count[1] };
 }
 
 function pickSlot(id, fn) {
@@ -110,9 +110,12 @@ function pickSlot(id, fn) {
 
 const deckSheet = (head, list, note = '') => openSheet(head, `${note ? `<p>${note}</p>` : ''}${list.length ? `<div class="cards">${sortDeck(list).map(c => cardHtml(c, `data-do="cardInfo" data-id="${c.id}" data-up="${c.up ? 1 : ''}"`)).join('')}</div>` : '<p>这里还没有牌。</p>'}`, '', 'large');
 
+const cycle = (moves, now, head) => `<h3>${head}</h3><ol class="moves">${moves.map((m, i) => `<li class="${i === now ? 'now' : ''}">${m.map(moveText).join('，')}${i === now ? '（下一步）' : ''}</li>`).join('')}</ol>`;
+
 const HELP = `<p>你是晴邮局最后一班船的送信人。穿过三片云海，打倒守住风站的首领，把灯点亮。</p>
 <h3>一个回合</h3><p>每回合有 3 点能量，通常抽 5 张牌。选牌后按“打出”，攻击牌也可以直接点敌人。敌人头顶写着下一步要做什么，数字已经算好各种加减。没打出的手牌在回合结束时弃掉。</p>
 <h3>寄给明天</h3><p>每回合可以免费寄出一张手牌。它下回合必定回到手里，占掉一张抽牌数。每收到第二封，那封信当回合减 1 费。敌人防守时，把贵的牌寄出去很划算。</p>
+<h3>委托</h3><p>每幕开始会收到两封委托，选一封带上。抵达第 9 层时核对一次，完成就有报酬，没完成也不受罚。海图旁边随时能看到进度，以及走哪条路还来得及。</p>
 <h3>词语</h3>${glossary()}`;
 
 /* ---------- 操作表 ---------- */
@@ -152,28 +155,32 @@ const DO = {
   toTitle() { combat.skip(); closeSheet(); DO.title(); },
   abandonAsk() { confirmSheet('结束这次航程？', '这一程会直接结算，不能继续。', '结束航程', () => { closeSheet(); dispatch({ type: 'abandon' }); }); },
   close: closeSheet,
-  sheetConfirm() { const p = sheetPick; if (!p || (p.mode && !p.uid)) return; p.fn(p.uid); },
+  sheetConfirm() { const p = sheetPick; if (!p || (p.mode && p.uids.length < p.min)) return; p.fn(p.mode ? p.uids[0] : undefined, p.uids); },
   viewDeck() { deckSheet(`牌组 ${app.run.deck.length} 张`, app.run.deck); },
   viewStarter() { deckSheet('起始牌组', CHARACTERS.lan.deck.map((id, i) => ({ uid: i, id, up: false }))); },
   viewMap() { openSheet('航线', `<div class="scroller">${S.mapPanel(app.run, null, true)}</div>`, '', 'large mapsheet'); $('.node.here', sheet)?.scrollIntoView({ block: 'center' }); },
-  relics() { openSheet(`遗物 ${app.run.relics.length} 件`, app.run.relics.map(r => relicRow(r.id)).join('')); },
+  relics(d) {
+    openSheet(`遗物 ${app.run.relics.length} 件`, app.run.relics.map(r => relicRow(r.id, app.run.combat, r)).join(''));
+    const row = d.relic && $(`[data-row="${d.relic}"]`, sheet);
+    if (row) { row.classList.add('focus'); row.scrollIntoView({ block: 'nearest' }); }
+  },
   term(d) { openSheet(d.term, `<p>${GLOSSARY[d.term]}</p>`, '', 'small'); },
   powers() { deckSheet('生效中的能力', app.run.combat.powers.map(p => ({ ...p }))); },
   pile(d) {
     const c = app.run.combat;
     deckSheet({ draw: '抽牌堆', discard: '弃牌堆', exhaust: '消耗牌堆' }[d.pile] + ` ${c[d.pile].length} 张`, c[d.pile], d.pile === 'draw' ? '按名称排列，不代表抽牌顺序。' : '');
   },
-  log() { openSheet('战斗记录', `<ol class="log">${app.run.combat.log.slice(-60).reverse().map(l => `<li><i>${l.turn}</i>${esc(l.text)}</li>`).join('')}</ol>`); },
+  log() { openSheet('战斗记录', `<ol class="log">${(app.run.combat?.log || app.run.lastLog).slice(-60).reverse().map(l => `<li><i>${l.turn}</i>${esc(l.text)}</li>`).join('')}</ol>`); },
   cardInfo(d) {
     const card = d.id ? { id: d.id, up: !!d.up } : app.run.combat.hand.find(k => k.uid === combat.sel?.uid);
     if (!card) return;
-    const base = { id: card.id, up: false }, up = { id: card.id, up: true };
-    openSheet(cardName(card), `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${glossary(keywordsOf(card))}`);
+    const base = { id: card.id, up: false }, up = { id: card.id, up: true }, temp = CARDS[card.id].rarity === 'temp';
+    openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${glossary(keywordsOf(card))}`);
   },
   foe(d) {
     if (combat.sel && combat.selNeedsTarget()) { DO.target(d); return; }
     const e = app.run.combat.enemies.find(k => k.uid === Number(d.uid)), def = ENEMIES[e.id], seen = combat.seen.foes[e.uid];
-    openSheet(def.name, `<div class="foeinfo"><div class="portrait">${ACTORS[e.id]}</div><div><p>${def.note}</p><p>生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}，力量 ${e.str}</p><p>${seen.hits.length ? `本次攻击合计 <b>${seen.hits.reduce((a, b) => a + b, 0)}</b>，预计穿过格挡 <b>${seen.through}</b>。` : '本次不攻击。'}</p></div></div><h3>行动循环</h3><ol class="moves">${def.moves.map((m, i) => `<li class="${i === e.move ? 'now' : ''}">${m.map(moveText).join('，')}${i === e.move ? '（下一步）' : ''}</li>`).join('')}</ol><p class="dimtext">循环里写的是基础数值，头顶的数字已计入力量、虚弱与易伤。</p>`);
+    openSheet(def.name, `<div class="foeinfo"><div class="portrait">${ACTORS[e.id]}</div><div><p>${def.note}</p><p>生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}，力量 ${e.str}</p><p>${seen.hits.length ? `本次攻击合计 <b>${seen.hits.reduce((a, b) => a + b, 0)}</b>，预计穿过格挡 <b>${seen.through}</b>。` : '本次不攻击。'}</p></div></div>${cycle(def.moves, e.phase ? -1 : e.move, def.phase ? '第一段行动循环' : '行动循环')}${def.phase ? `<p class="turning">${e.phase ? `已变招：${def.phase.title}` : e.pending ? `生命已过半，做完${movesOf(e)[e.move].some(o => o.op === 'charge') ? '蓄势和预告的那一击' : '这次行动'}就变招` : `生命首次降到 ${phaseLine(e)} 或以下时变招：${def.phase.title}`}。${def.phase.hint}</p>${cycle(def.phase.moves, e.phase ? e.move : -1, '第二段行动循环')}` : ''}<p class="dimtext">循环里写的是基础数值，头顶的数字已计入力量、虚弱与易伤。</p>`);
   },
 
   /* 战斗 */
@@ -202,6 +209,9 @@ const DO = {
   },
 
   /* 航行 */
+  charter(d) { dispatch({ type: 'charter', kind: d.kind }); },
+  deliver() { pickCard({ head: '给哪一张描金', mode: 'charter', note: '委托的报酬：免费升级一张非基础牌。', fn: uid => { closeSheet(); dispatch({ type: 'deliver', uid }); } }); },
+  leaveDelivery() { dispatch({ type: 'leaveDelivery' }); },
   node(d) { if (sheet.open) return; const y = $('.scroller', root).scrollTop; app.pickedNode = d.node; render(); $('.scroller', root).scrollTop = y; $(`[data-node="${d.node}"]`, root)?.focus({ preventScroll: true }); },
   travel() { dispatch({ type: 'travel', node: app.pickedNode }); },
   takeCard(d) { dispatch({ type: 'takeCard', index: Number(d.index) }); },
@@ -226,7 +236,10 @@ const DO = {
     if (opt.pick === 'potion') {
       openSheet('选一瓶风', `<div class="choices">${app.run.event.roll.potions.map((id, i) => `<button class="pick" data-do="pickPotion" data-index="${i}">${potionRow(id)}</button>`).join('')}</div><p class="dimtext">选好才会付 35 金。</p>`);
       sheetPick = { fn: potion => pickSlot(app.run.event.roll.potions[potion], slot => go({ potion, slot })) };
-    } else if (opt.pick) pickCard({ head: '换掉哪一张', mode: opt.pick, note: '基础牌会随机变成另一张岚沐的普通牌。', fn: uid => go({ uid }) });
+    } else if (opt.pick === 'ownPotion') {
+      openSheet('交出哪一瓶', `<div class="choices">${app.run.potions.map((p, i) => (p ? `<button class="pick" data-do="pickSlot" data-slot="${i}">${potionRow(p)}</button>` : '')).join('')}</div>`);
+      sheetPick = { fn: slot => go({ slot }) };
+    } else if (opt.pick) pickCard({ head: opt.label, mode: opt.pick, note: `${opt.cost(app.run, app.run.event.roll)}。${opt.note}`, count: opt.count?.(app.run), fn: (uid, uids) => go(opt.count ? { uids } : { uid }) });
     else go({});
   },
   leaveEvent() { dispatch({ type: 'leaveEvent' }); },
@@ -236,14 +249,23 @@ const DO = {
   pickCard(d, el) {
     const { run } = app, uid = Number(d.uid), card = run.deck.find(c => c.uid === uid), why = pickReason(sheetPick.mode, card, run);
     if (why) { toast(why); return; }
-    sheetPick.uid = uid;
-    $$('.card.picked', sheet).forEach(c => c.classList.remove('picked'));
-    el.classList.add('picked');
-    const same = run.deck.filter(c => c.id === card.id).length;
-    $('.compare', sheet).innerHTML = sheetPick.mode === 'upgrade'
-      ? `<div class="cards pair">${cardHtml(card)}<b>→</b>${cardHtml({ id: card.id, up: true })}</div><span>牌组里共有 ${same} 张“${CARDS[card.id].name}”，只升级这一张。</span>`
-      : `<span>已选“${cardName(card)}”，牌组里共有 ${same} 张同名牌。</span>`;
-    $('footer [data-do="sheetConfirm"]', sheet).disabled = false;
+    const p = sheetPick, on = p.uids.includes(uid);
+    if (p.max > 1) {
+      if (!on && p.uids.length >= p.max) { toast(`最多选 ${p.max} 张，先取消一张`); return; }
+      p.uids = on ? p.uids.filter(u => u !== uid) : [...p.uids, uid];
+    } else {
+      p.uids = [uid];
+      $$('.card.picked', sheet).forEach(c => c.classList.remove('picked'));
+    }
+    el.classList.toggle('picked', p.uids.includes(uid));
+    el.setAttribute('aria-pressed', p.uids.includes(uid));
+    const list = p.uids.map(u => run.deck.find(c => c.uid === u)), same = run.deck.filter(c => c.id === card.id).length;
+    const ups = ['upgrade', 'upgradeBasic', 'charter'].includes(p.mode);
+    $('.compare', sheet).innerHTML = !list.length ? '<span>还没有选牌</span>'
+      : p.max > 1 ? `<span>已选 ${list.length} 张：${list.map(c => `“${cardName(c)}”`).join('、')}${list.length < p.min ? `，还要选 ${p.min - list.length} 张` : ''}</span>`
+        : ups ? `<div class="cards pair">${cardHtml(card)}<b>→</b>${cardHtml({ id: card.id, up: true })}</div><span>牌组里共有 ${same} 张“${CARDS[card.id].name}”，只升级这一张。</span>`
+          : `<span>已选“${cardName(card)}”，牌组里共有 ${same} 张同名牌。</span>`;
+    $('footer [data-do="sheetConfirm"]', sheet).disabled = list.length < p.min;
   },
   pickSlot(d) { sheetPick?.fn(Number(d.slot)); },
   pickPotion(d) { sheetPick?.fn(Number(d.index)); },

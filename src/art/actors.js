@@ -1,9 +1,7 @@
 // 角色与幻兽。统一左上光源，脚底落在 y=226，按部件分组供动作使用。
 import { INK } from './defs.js';
-
-const wrap = (body, w = 220) => `<svg viewBox="0 0 ${w} 240" class="sprite" aria-hidden="true"><g stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">${body}</g></svg>`;
-const shadow = (cx, rx) => `<ellipse cx="${cx}" cy="227" rx="${rx}" ry="8" fill="${INK}" opacity=".22" stroke="none"/>`;
-const shine = (d, w = 5, o = 0.7) => `<path d="${d}" fill="none" stroke="#fff" stroke-width="${w}" opacity="${o}"/>`;
+import { wrap, shadow, shine } from './sprite.js';
+import { FOES } from './foes.js';
 
 const lan = wrap(`${shadow(108, 50)}
 <g class="a-tail"><path d="M92 112C60 118 34 140 14 178c14-2 22 2 26 10 10-6 20-6 28 2 6-12 16-20 30-22z" fill="url(#cape)"/>
@@ -56,7 +54,8 @@ const organship = wrap(`${shadow(170, 140)}
 <g class="a-arm"><path d="M36 136c-26 6-34 26-24 44 20 12 74 24 104 4 12-14 14-32 8-48z" fill="url(#wood)"/><path d="M16 172c30-10 72-10 100 0-12 26-76 30-100 0z" fill="#5b2140"/>
 <path d="M22 172l8 12 10-15 10 15 10-16 10 16 10-15 10 14 10-13" fill="#fff8e7"/><path d="M34 192c16-8 40-8 60 0" fill="#ff9d5c" stroke="none"/>
 <circle cx="78" cy="150" r="11" fill="#fff3b8"/><circle cx="75" cy="151" r="5" fill="#d95051" stroke="none"/><path d="M62 136l28 6" stroke-width="5"/></g>
-<path d="M210 206c18-2 32-8 46-18" fill="none" stroke="#e8b27c"/>`, 330);
+<path d="M210 206c18-2 32-8 46-18" fill="none" stroke="#e8b27c"/>
+<g class="p2"><path d="M88 58C60 40 44 14 48-14c26 8 44 22 52 40 2-22 14-38 34-46 14 12 20 28 18 46 12-14 28-22 48-20 4 26-6 48-26 62z" fill="url(#coral)" fill-opacity=".9"/><path d="M96 52C78 34 66 14 60-4M128 46c-2-22 0-40 6-56M166 52c8-14 16-26 26-34" fill="none" stroke="#ffe0bf"/><path d="M34 118c-18-10-24-26-20-42M22 128C6 124-6 114-10 98" fill="none" stroke="#ff9d5c" stroke-width="6"/><circle cx="78" cy="150" r="17" fill="none" stroke="#ff9d5c" stroke-width="5"/></g>`, 330);
 
 const parasoldeer = wrap(`${shadow(116, 58)}
 <g class="a-tail"><path d="M172 136c18-6 28 0 28 12-10 4-20 4-30 0z" fill="url(#furpink)"/></g>
@@ -87,7 +86,8 @@ const clockstag = wrap(`${shadow(168, 112)}
 <path d="M30 92c4-24 26-36 50-32 18 2 28 14 26 30-2 14-16 18-32 18-8 10-26 12-36 4-6-4-10-12-8-20z" fill="url(#furpink)"/><ellipse cx="36" cy="98" rx="7" ry="6" fill="#7a4a8a"/><path d="M58 82c4-4 10-4 14 0" fill="none" stroke-width="4"/><path d="M56 92c8 4 18 2 24-4" fill="none" stroke="#e58f8a"/></g>
 <g class="a-arm"><path d="M76 60C66 36 44 30 34 10M92 58c4-26 30-34 40-54M60 38L36 38M108 34l28 2M44 24L22 26M124 18l24-2" fill="none" stroke="#94583a" stroke-width="7"/>
 <g fill="url(#leaf)" stroke-width="2"><path d="M34 38c-10-8-18-6-22 2 8 6 16 4 22-2zM136 36c10-10 20-8 24 0-8 6-18 6-24 0zM24 26c-6-10-14-10-18-4 4 8 12 8 18 4zM146 16c6-10 16-10 20-4-4 8-14 8-20 4z"/></g>
-<circle cx="84" cy="34" r="22" fill="url(#coral)"/><g fill="url(#paper)" stroke-width="2"><circle cx="84" cy="34" r="14"/></g><path d="M84 34V24M84 34l7 3" stroke-width="2.500"/><g fill="#ffd976" stroke-width="2"><circle cx="34" cy="10" r="6"/><circle cx="132" cy="6" r="6"/></g></g>`, 310);
+<circle cx="84" cy="34" r="22" fill="url(#coral)"/><g fill="url(#paper)" stroke-width="2"><circle cx="84" cy="34" r="14"/></g><path d="M84 34V24M84 34l7 3" stroke-width="2.500"/><g fill="#ffd976" stroke-width="2"><circle cx="34" cy="10" r="6"/><circle cx="132" cy="6" r="6"/></g></g>
+<g class="p2"><g class="a-spin"><circle cx="190" cy="66" r="54" fill="none" stroke="#f4bc58" stroke-width="6" stroke-dasharray="4 14"/><circle cx="190" cy="66" r="66" fill="none" stroke="#fff8e7" stroke-width="3"/><g fill="url(#coral)" stroke-width="2"><circle cx="190" cy="0" r="10"/><circle cx="256" cy="66" r="10"/><circle cx="190" cy="132" r="10"/><circle cx="124" cy="66" r="10"/></g><g fill="url(#gold)" stroke-width="2"><circle cx="237" cy="19" r="7"/><circle cx="237" cy="113" r="7"/><circle cx="143" cy="113" r="7"/><circle cx="143" cy="19" r="7"/></g></g><path d="M190 66V24M190 66l26 14" stroke="#c4832f" stroke-width="7"/><circle cx="190" cy="66" r="7" fill="url(#gold)"/></g>`, 310);
 
 const glassotter = wrap(`${shadow(112, 66)}
 <g class="a-tail"><path d="M158 190c30 6 46-10 44-34-2-10-14-10-14 0 0 10-10 16-26 12z" fill="url(#glass)"/></g>
@@ -117,6 +117,7 @@ const sunloom = wrap(`${shadow(170, 136)}
 <g class="a-spin"><g fill="url(#gold)">${Array.from({ length: 12 }, (_, i) => `<path d="M160 60l10-24 10 24z" transform="rotate(${i * 30} 170 122)"/>`).join('')}</g></g>
 <g class="a-body"><circle cx="170" cy="122" r="54" fill="url(#sun)"/><circle cx="170" cy="122" r="44" fill="none" stroke="#e8952f" stroke-width="2"/></g>
 <g class="a-head"><path d="M136 116c8-12 20-12 28 0-8 10-20 10-28 0zM178 116c8-12 20-12 28 0-8 10-20 10-28 0z" fill="#fff"/><circle cx="149" cy="115" r="5.500" fill="#5b2140" stroke="none"/><circle cx="191" cy="115" r="5.500" fill="#5b2140" stroke="none"/><path d="M132 98l30 6M208 98l-30 6" stroke-width="5"/><path d="M150 146c12 8 28 8 40 0" fill="none" stroke-width="4"/></g>
+<g class="p2" fill="none"><g class="a-spin"><g stroke="#ffe08a" stroke-width="7">${Array.from({ length: 16 }, (_, i) => `<path d="M170 ${i % 2 ? 26 : 12}V40" transform="rotate(${i * 22.5} 170 122)"/>`).join('')}</g><circle cx="170" cy="122" r="80" stroke="#fff8d8" stroke-width="4" stroke-dasharray="20 12"/></g><path d="M128 100l34 8M212 100l-34 8" stroke="#d95051" stroke-width="7"/></g>
 <g class="a-arm"><path d="M62 128C40 118 18 124 6 142" fill="none" stroke="#5a4a8a" stroke-width="9"/><path d="M-2 138l24-12 8 26-26 8z" fill="url(#coral)"/><path d="M18 142c30 18 70 10 100-14" fill="none" stroke="#d95051" stroke-width="2.500"/></g>`, 340);
 
-export const ACTORS = { lan, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom };
+export const ACTORS = { lan, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom, ...FOES };

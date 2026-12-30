@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CARDS, CARD_LIST } from '../src/data/cards.js';
-import { attackDamage, Battle, cardCost, forecast, previewAction, RuleError, LimitError } from '../src/core/combat.js';
-import { describe, plainText } from '../src/core/describe.js';
+import { attackDamage, Battle, cardCost, chargedHit, forecast, previewAction, RuleError, LimitError } from '../src/core/combat.js';
+import { describe, liveContext, plainText } from '../src/core/describe.js';
+import { ENEMIES, ENEMY_LIST, movesOf } from '../src/data/enemies.js';
 import { ids, scene } from './helpers.mjs';
 
 const eq = assert.equal;
@@ -192,9 +193,7 @@ test('长昼巡航从下一回合开始生效', () => {
 });
 
 test('临时牌回合末从各牌区移入消耗堆，不可寄出', () => {
-  const temp = { id: 'plume', pool: 'lan', name: '测试签', cost: 0, type: 'attack', rarity: 'temp', fx: [{ op: 'hit', n: 4 }] };
-  CARDS.plume = temp;
-  try {
+  {
     const s = scene({ hand: ['plume', 'plume', ...Array(7).fill('shuttle')], draw: ['plume'], discard: ['plume'], energy: 3, foe: { hp: 200 } });
     s.x.make('plume', 3);
     eq(s.c.hand.length, 10); eq(s.c.discard.length, 3);
@@ -203,7 +202,7 @@ test('临时牌回合末从各牌区移入消耗堆，不可寄出', () => {
     s.x.closeTurn();
     eq(s.c.exhaust.length, 7);
     assert.ok(![...s.c.draw, ...s.c.discard].some(k => k.id === 'plume'));
-  } finally { delete CARDS.plume; }
+  }
 });
 
 test('全体效果：击倒其一仍作用于其余，单体后续段不转移', () => {
@@ -304,15 +303,26 @@ const EXPECT = {
   sixshears: { dmg: [17, 20], color: [1, 1] }, skywell: { cost: [1, 0] }, ribbon: {}, longday: { cost: [2, 2] },
   sevenwindow: { dmg: [21, 28], color: [0, 0], cost: [2, 2] }, kitedock: { block: [8, 8], color: [8, 8], cost: [1, 0], exhaust: true },
   cornerstone: { dmg: [8, 11] },
+  twinkites: { dmg: [6, 9] }, dawnmist: { color: [5, 7], hand: [2, 2] }, skyport: { color: [6, 8], cost: [0, 0], exhaust: true },
+  sunsetnet: { block: [14, 18], cost: [2, 2] }, cloudruler: { dmg: [8, 8] }, lowpass: { weak: [1, 2], block: [4, 6] },
+  shuttlebox: { hand: [2, 3], exhaust: true }, duskgather: { dmg: [22, 26], color: [0, 0], cost: [2, 2] }, lampship: { block: [7, 10] },
+  wavecrest: { dmg: [11, 15], weak: [1, 1], cost: [2, 2] }, windsleeve: { color: [2, 2], cost: [-1, -1], hand: [1, 2], exhaust: true },
+  prismpedal: { dmg: [9, 13], str: [1, 1] }, cloudtailor: {}, clearsign: {}, thousandsails: { dmg: [21, 21], cost: [3, 2] },
+  dawnlower: { block: [18, 24], dex: [2, 2], cost: [2, 2], exhaust: true }, sandfold: { block: [7, 10] },
+  bellpaddle: { dmg: [4, 8], cost: [0, 0], exhaust: true }, bridgenote: { cost: [1, 0], hand: [1, 1], nextEnergy: [1, 1], exhaust: true },
+  calmsail: { weak: [1, 1], block: [4, 8] }, twoshores: {}, dawnbell: { block: [13, 18], cost: [2, 2], nextEnergy: [1, 1], nextDraw: [2, 2], exhaust: true },
+  starrite: { cost: [2, 1] }, plume: { dmg: [4, 4], color: [5, 5], cost: [0, 0], exhaust: true },
 };
-for (const def of CARD_LIST) for (const up of [0, 1]) {
+for (const def of CARD_LIST) for (const up of def.rarity === 'temp' ? [0] : [0, 1]) {
   test(`${def.name}${up ? '（升级）' : ''}：执行与文案一致`, () => {
     const want = EXPECT[def.id];
-    const s = scene({ hand: [def.id + (up ? '+' : '')], draw: ['shuttle', 'shuttle'], energy: 6, color: 4, foe: { hp: 200, maxHp: 200 } });
+    const s = scene({ hand: [def.id + (up ? '+' : '')], draw: ['shuttle', 'shuttle', 'shuttle'], energy: 6, color: 4, foe: { hp: 200, maxHp: 200 } });
     s.play(def.id);
     const get = (k, d) => (want[k] ? want[k][up] : d);
     eq(200 - s.foe.hp, get('dmg', 0)); eq(s.p.block, get('block', 0)); eq(s.c.color, get('color', 4));
     eq(6 - s.c.energy, get('cost', 1)); eq(s.foe.vuln, get('vuln', 0)); eq(s.c.hand.length, get('hand', 0));
+    eq(s.foe.weak, get('weak', 0)); eq(s.p.str, get('str', 0)); eq(s.p.dex, get('dex', 0));
+    eq(s.c.next.energy, get('nextEnergy', 0)); eq(s.c.next.draw, get('nextDraw', 0));
     eq(s.c.exhaust.length, want.exhaust ? 1 : 0); eq(s.c.powers.length, def.type === 'power' ? 1 : 0);
     const text = plainText(describe(def.id, !!up));
     assert.ok(text.length > 3 && !/undefined|NaN|\[object/.test(text), text);
@@ -331,4 +341,184 @@ test('战斗副本与永久牌组隔离', () => {
   const s = scene({});
   assert.ok(s.run.deck.every(d => ![...s.c.hand, ...s.c.draw].some(k => k.uid === d.uid)));
   assert.ok(Battle);
+});
+
+/* ---------- 第 2 轮 ---------- */
+
+test('同一局面：蓄色爆发与分次花费', () => {
+  const start = () => scene({ enemies: ['tideidol'], hand: ['ribbon', 'bluesail', 'goldwhistle', 'duskgather'], draw: ['shuttle', 'shuttle'], energy: 3, color: 6, foe: { hp: 200, maxHp: 200 } });
+  const burst = start();
+  burst.play('duskgather');
+  eq(200 - burst.foe.hp, 28); eq(burst.c.color, 0); eq(burst.c.t.spends, 1); eq(burst.p.block, 0);
+  eq(forecast(burst.run).loss, 10);
+  const steady = start();
+  steady.play('ribbon'); steady.play('bluesail'); steady.play('goldwhistle');
+  eq(200 - steady.foe.hp, 6); eq(steady.c.color, 4); eq(steady.c.t.spends, 2);
+  eq(steady.p.block, 8 + 4 + 3 + 3); eq(steady.c.hand.length, 2);
+  eq(forecast(steady.run).loss, 0);
+});
+
+test('灯船掩护与万帆归湾按本回合已花风彩加基数，力量敏捷另算', () => {
+  const s = scene({ hand: ['duskgather', 'lampship', 'thousandsails'], enemies: ['windbun', 'windbun'], energy: 12, color: 5, player: { str: 1, dex: 1 }, foe: { hp: 200 } });
+  s.c.enemies[1].hp = 200;
+  s.play('duskgather'); eq(s.foe.hp, 200 - 26);
+  s.play('lampship'); eq(s.p.block, 7 + 10 + 1);
+  s.play('thousandsails'); eq(s.foe.hp, 200 - 26 - 32); eq(s.c.enemies[1].hp, 200 - 32);
+});
+
+test('来信条件牌：扫云尺、兜住落日、白沙折页', () => {
+  const letter = id => ({ id, letter: true });
+  const s = scene({ hand: [letter('cloudruler'), letter('sunsetnet'), letter('sandfold')], draw: ['shuttle', 'shuttle', 'shuttle'], energy: 6, foe: { hp: 100, maxHp: 100 } });
+  s.play('cloudruler'); eq(s.foe.hp, 87);
+  s.play('sunsetnet'); eq(s.p.block, 14); eq(s.p.dex, 1);
+  s.play('sandfold'); eq(s.p.block, 22); eq(s.c.hand.length, 2);
+});
+
+test('折光踏板每张每场一次，且看打出前的风彩', () => {
+  const s = scene({ hand: ['prismpedal', 'prismpedal', 'prismpedal'], energy: 6, color: 4, foe: { hp: 200 } });
+  s.play('prismpedal'); eq(s.p.str, 1);
+  const first = s.c.discard[0];
+  s.c.discard = []; s.c.hand.push(first);
+  s.x.atoms = 0; s.x.play(first.uid, s.foe.uid); eq(s.p.str, 1, '同一张不再触发');
+  s.play('prismpedal'); eq(s.p.str, 2, '另一张单独计次');
+  s.c.color = 3; s.play('prismpedal'); eq(s.p.str, 2);
+});
+
+test('剪云学徒只认第二张攻击，进场前错过不补', () => {
+  const s = scene({ hand: ['shuttle', 'shuttle', 'cloudtailor+', 'shuttle'], energy: 9, color: 0, foe: { hp: 200 } });
+  s.play('shuttle'); s.play('shuttle'); s.play('cloudtailor'); s.play('shuttle');
+  eq(s.c.color, 0); eq(s.p.block, 0);
+  const t = scene({ hand: ['cloudtailor+', 'shuttle', 'shuttle', 'shuttle'], energy: 9, color: 0, foe: { hp: 200 } });
+  t.play('cloudtailor'); t.play('shuttle'); eq(t.c.color, 0);
+  t.play('shuttle'); eq(t.c.color, 2); eq(t.p.block, 3);
+  t.play('shuttle'); eq(t.c.color, 2);
+});
+
+test('晴空签收每场 3 次（升级 4 次），寄星仪式每场 2 次且不追溯', () => {
+  for (const [id, cap] of [['clearsign', 3], ['clearsign+', 4]]) {
+    const s = scene({ hand: [id, 'shuttle'], draw: Array(30).fill('sailknot'), energy: 9, foe: { hp: 900, maxHp: 900 }, run: { hp: 900, maxHp: 900 } });
+    s.play('clearsign');
+    for (let i = 0; i < 6; i++) { s.x.atoms = 0; s.x.mail(s.c.hand.find(k => !k.letter).uid); s.end(); }
+    eq(s.p.str, cap);
+  }
+  const r = scene({ hand: [{ id: 'starrite', letter: true }, ...Array(3).fill(0).map(() => ({ id: 'eaves', letter: true }))], energy: 9, foe: { hp: 200 } });
+  r.play('starrite'); eq(r.p.str, 0);
+  for (let i = 1; i <= 3; i++) { r.play('eaves'); eq(r.p.str, Math.min(i, 2)); eq(r.p.dex, Math.min(i, 2)); }
+});
+
+test('下回合能量与抽牌只兑现一次，两岸邮差不吃敏捷', () => {
+  const s = scene({ hand: ['dawnbell', 'bridgenote', 'twoshores', 'shuttle'], draw: Array(30).fill('sailknot'), energy: 9, player: { dex: 3 }, foe: { hp: 200 } });
+  s.play('twoshores'); s.play('dawnbell'); s.play('bridgenote');
+  eq(s.p.block, 16);
+  s.mail('shuttle'); eq(s.p.block, 20);
+  s.end(); eq(s.c.energy, 5); eq(s.c.hand.length, 7);
+  s.end(); eq(s.c.energy, 3); eq(s.c.hand.length, 5);
+});
+
+test('留风袖风彩不足仍消耗，不给收益', () => {
+  const s = scene({ hand: ['windsleeve'], draw: ['shuttle'], energy: 1, color: 1 });
+  s.play('windsleeve');
+  eq(s.c.color, 1); eq(s.c.energy, 1); eq(s.c.hand.length, 0); eq(s.c.exhaust.length, 1);
+});
+
+test('织风梭匣满手时多出的彩羽签进弃牌堆', () => {
+  const s = scene({ hand: ['shuttlebox+', ...Array(8).fill('shuttle')], energy: 3 });
+  s.play('shuttlebox');
+  eq(s.c.hand.length, 10); eq(ids(s.c.discard).filter(k => k === 'plume').length, 1);
+});
+
+test('第 2 轮遗物：量杯、木笛、别针、音叉、印盒', () => {
+  const s = scene({ relics: ['dropcup', 'twinflute', 'lightpin', 'sailfork', 'heronseal'], hand: ['ribbon', { id: 'eaves', letter: true }, 'eaves', 'eaves', 'eaves', 'skywell'], draw: Array(20).fill('shuttle'), enemies: ['windbun', 'windbun'], energy: 9, foe: { hp: 90, maxHp: 90 }, run: { hp: 50, potions: ['tidesoda', null] } });
+  s.play('ribbon'); eq(s.p.block, 10);
+  s.play('skywell'); eq(s.p.block, 10);
+  s.play('eaves'); eq(s.foe.vuln, 1); eq(s.c.enemies[1].vuln, 1); eq(s.foe.hp, 87);
+  s.play('eaves'); eq(s.p.block, 10); s.play('eaves'); eq(s.p.block, 14); s.play('eaves'); eq(s.p.block, 14);
+  s.x.potion(0); eq(s.run.hp, 53); eq(s.c.energy, 9 - 2 + 2);
+  s.end(); eq(s.c.hand.length, 7); s.end(); eq(s.c.hand.length, 5);
+});
+
+test('第 2 轮药水：汽水、紫藤雾、雪羽酊、晨饮、苏打', () => {
+  const s = scene({ hand: ['shuttle'], draw: ['eaves'], discard: ['ribbon'], enemies: ['windbun', 'windbun'], energy: 11, run: { potions: ['tidesoda', 'wisteria'] } });
+  s.x.potion(0); eq(s.c.energy, 12);
+  s.run.potions[0] = 'tidesoda'; assert.throws(() => s.x.potion(0), /能量/);
+  s.x.potion(1, s.c.enemies[1].uid); eq(s.c.enemies[1].poison, 8); eq(s.foe.poison, 0);
+  s.run.potions = ['snowplume', 'ambermorn'];
+  s.x.potion(0); s.x.potion(1); eq(s.foe.weak, 2); eq(s.c.enemies[1].weak, 2); eq(s.p.str, 2);
+  s.run.potions = ['bluebell', 'bluebell'];
+  s.x.potion(0); eq(s.c.hand.length, 3);
+  assert.throws(() => s.x.potion(1), /没有牌/); eq(s.run.potions[1], 'bluebell');
+  s.c.discard.push({ uid: 999, id: 'eaves', up: false }); while (s.c.hand.length < 10) s.c.hand.push({ uid: 2000 + s.c.hand.length, id: 'eaves', up: false });
+  assert.throws(() => s.x.potion(1), /已满/);
+});
+
+test('首领越过半血：已公开的行动照常，之后换循环', () => {
+  const s = scene({ enemies: ['organship'], foe: { hp: 60, move: 3 } });
+  s.x.directDamage(s.foe, 1, '测试');
+  eq(s.foe.hp, 59); eq(s.foe.pending, true); eq(s.foe.phase, 0); eq(s.foe.move, 3);
+  eq(forecast(s.run).loss, 12);
+  s.end();
+  eq(s.run.hp, 64); eq(s.foe.phase, 1); eq(s.foe.move, 0); eq(s.foe.pending, false);
+  assert.deepEqual(chargedHit(s.run, s.foe), { n: 18, t: 1 });
+  s.end(); eq(s.run.hp, 64);
+  s.end(); eq(s.run.hp, 46);
+  s.x.directDamage(s.foe, 30, '测试'); eq(s.foe.pending, false, '第二段不再转');
+});
+
+test('恰好高于阈值不转，三名首领阈值为 59、84、112', () => {
+  for (const [id, line] of [['organship', 59], ['clockstag', 84], ['sunloom', 112]]) {
+    const s = scene({ enemies: [id], foe: { hp: line + 2 } });
+    s.x.directDamage(s.foe, 1, '测试'); eq(s.foe.pending, false);
+    s.x.directDamage(s.foe, 1, '测试'); eq(s.foe.pending, true);
+  }
+});
+
+test('连击途中越线不打断；公开的是蓄势时，预告的那一击也要兑现', () => {
+  const s = scene({ enemies: ['organship'], hand: ['finchtail'], energy: 3, foe: { hp: 62, block: 0 } });
+  s.play('finchtail'); eq(s.foe.hp, 54); eq(s.foe.move, 0);
+  const { phase } = ENEMIES.mistbeak;
+  ENEMIES.mistbeak.phase = { title: '测试', hint: '', moves: [[{ op: 'atk', n: 1, t: 1 }]] };
+  try {
+    const m = scene({ enemies: ['mistbeak'], foe: { hp: 37, move: 2 } });
+    m.x.directDamage(m.foe, 1, '测试'); eq(m.foe.pending, true);
+    m.end(); eq(m.foe.phase, 0); eq(m.foe.move, 3); eq(m.run.hp, 76);
+    m.end(); eq(m.run.hp, 55); eq(m.foe.phase, 1);
+  } finally { ENEMIES.mistbeak.phase = phase; }
+});
+
+test('双敌：雀先攻 4，铃球再上易伤；下一轮 8 + 7 = 15，之后易伤归零', () => {
+  const s = scene({ enemies: ['foldfinch', 'bellorb'] });
+  eq(forecast(s.run).loss, 4);
+  s.end(); eq(s.run.hp, 72); eq(s.p.vuln, 1);
+  const f = forecast(s.run);
+  eq(f.loss, 15); assert.deepEqual(Object.values(f.foes).map(k => k.through), [8, 7]);
+  s.end(); eq(s.run.hp, 57); eq(s.p.vuln, 0);
+});
+
+test('每种敌人按行动谱循环一遍，推演与实际失血一致', () => {
+  for (const def of ENEMY_LIST) for (const phase of def.phase ? [0, 1] : [0]) {
+    const s = scene({ enemies: [def.id], foe: { hp: 9999, maxHp: 9999 }, run: { hp: 999, maxHp: 999 } });
+    s.foe.phase = phase; s.foe.maxHp = phase ? 9999 : 10;
+    const n = movesOf(s.foe).length;
+    for (let i = 0; i < n + 1; i++) {
+      eq(s.foe.move, i % n);
+      const f = forecast(s.run), before = s.run.hp;
+      s.end();
+      eq(before - s.run.hp, f.loss + f.later.poison, `${def.name} 第 ${i + 1} 步`);
+    }
+  }
+});
+
+test('牌面标出当前可触发的条件与实际数值', () => {
+  const s = scene({ hand: ['duskgather', { id: 'cloudruler', letter: true }, 'cornerstone', 'prismpedal'], color: 4, player: { str: 1 } });
+  const parts = id => describe(id, false, liveContext(s.run, null, s.find(id)));
+  eq(parts('duskgather').find(p => p.v === 10).live, 23);
+  eq(parts('cloudruler').find(p => p.s).met, true);
+  eq(parts('cornerstone').find(p => p.s).met, false);
+  eq(parts('prismpedal').find(p => p.s).met, true);
+});
+
+test('战斗记录有回合小结', () => {
+  const s = scene({ hand: ['shuttle', 'bluesail'], energy: 3, color: 1 });
+  s.play('shuttle'); s.play('bluesail'); s.end();
+  assert.ok(s.c.log.some(l => l.text === '本回合小结：造成 7 伤害，得 12 格挡，花 1 风彩（1 次）'));
 });

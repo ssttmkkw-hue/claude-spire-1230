@@ -1,8 +1,8 @@
 // 战斗界面。规则结果先提交，动画只回放事件，随时可以跳到最终状态。
 import { CARDS } from '../data/cards.js';
-import { ENEMIES } from '../data/enemies.js';
+import { ENEMIES, moveOf, phaseLine } from '../data/enemies.js';
 import { POTIONS } from '../data/potions.js';
-import { cardCost, drawQuota, forecast, mailBlocked, needsTarget, playBlocked, playLimit, previewAction, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
+import { attackDamage, cardCost, chargedHit, drawQuota, forecast, mailBlocked, needsTarget, playBlocked, playLimit, previewAction, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
 import { describe, liveContext } from '../core/describe.js';
 import { ACTORS } from '../art/actors.js';
 import { DECK, SCENES } from '../art/scenes.js';
@@ -12,19 +12,23 @@ import { $, $$, btn, cardClass, cardFace, cardLabel, esc, textHtml, topbar } fro
 const STATUS = [['str', '力量', 1], ['dex', '敏捷', 1], ['weak', '虚弱', 0], ['vuln', '易伤', 0], ['poison', '中毒', 0]];
 const chips = who => STATUS.filter(([k]) => who[k] > 0).map(([k, n, good]) => `<button class="chip ${good ? 'good' : 'bad'}" data-do="term" data-term="${n}" aria-label="${n} ${who[k]} 层"><span class="full">${n}</span><span class="abbr">${n === '中毒' ? '毒' : n[0]}</span> ${who[k]}</button>`).join('');
 
-const bars = (hp, max, block) => `<div class="hpbar" role="img" aria-label="生命 ${hp}/${max}，格挡 ${block}"><i style="width:${(hp / max) * 100}%"></i><span>${hp}/${max}</span></div>
+const bars = (hp, max, block, line = 0) => `<div class="hpbar" role="img" aria-label="生命 ${hp}/${max}，格挡 ${block}"><i style="width:${(hp / max) * 100}%"></i>${line ? `<em class="line" style="left:${(line / max) * 100}%"></em>` : ''}<span>${hp}/${max}</span></div>
   <div class="shield${block ? '' : ' none'}">${icon('block')}<b>${block}</b></div>`;
 
 function moveText(op) {
-  return { atk: () => `攻击 ${op.n}${op.t > 1 ? ` × ${op.t}` : ''}`, block: () => `格挡 ${op.n}`, str: () => `力量 +${op.n}`, weak: () => `给你虚弱 ${op.n}`, vuln: () => `给你易伤 ${op.n}`, poison: () => `给你中毒 ${op.n}` }[op.op]();
+  return { charge: () => '蓄势，下一次必定打出后面的攻击', atk: () => `攻击 ${op.n}${op.t > 1 ? ` × ${op.t}` : ''}`, block: () => `格挡 ${op.n}`, str: () => `力量 +${op.n}`, weak: () => `给你虚弱 ${op.n}`, vuln: () => `给你易伤 ${op.n}`, poison: () => `给你中毒 ${op.n}` }[op.op]();
 }
 
 /** 敌人意图：攻击数字取自整轮推演，已计入中毒、力量、虚弱与易伤。 */
-function intentHtml(e, seen) {
+function intentHtml(run, e, seen) {
   if (seen?.dies) return `<span class="it doom">${icon('debuff')}<b>行动前倒下</b></span>`;
   const hits = seen?.hits || [];
-  return ENEMIES[e.id].moves[e.move].map(op => {
-    if (op.op === 'atk') return `<span class="it atk">${icon('atk')}<b>${hits[0] ?? op.n}${op.t > 1 ? `<small>×${op.t}</small>` : ''}</b></span>`;
+  return moveOf(e).map(op => {
+    if (op.op === 'charge') {
+      const next = chargedHit(run, e);
+      return `<span class="it charge">${icon('charge')}<b>蓄势<small>下次 ${next.n}${next.t > 1 ? `×${next.t}` : ''}</small></b></span>`;
+    }
+    if (op.op === 'atk') return `<span class="it atk">${icon('atk')}<b>${hits[0] ?? attackDamage(op.n + e.str, e.weak > 0, run.combat.player.vuln > 0)}${op.t > 1 ? `<small>×${op.t}</small>` : ''}</b></span>`;
     if (op.op === 'block') return `<span class="it def">${icon('block')}<b>${op.n}</b></span>`;
     if (op.op === 'str') return `<span class="it buff">${icon('buff')}<b>力+${op.n}</b></span>`;
     return `<span class="it hex">${icon('debuff')}<b>${{ weak: '虚弱', vuln: '易伤', poison: '中毒' }[op.op]}${op.n}</b></span>`;
@@ -53,7 +57,7 @@ export class CombatView {
       <div class="topwrap"></div>
       <section class="stage" aria-label="甲板"><div class="deckwrap">${DECK}</div>
         <div class="actor hero" data-who="p"><div class="fig">${ACTORS[run.char]}</div><div class="under"></div></div>
-        <div class="foes${run.combat.enemies.length > 1 ? ' many' : ''}">${run.combat.enemies.map(e => `<div class="actor foe ${run.combat.kind}" data-who="${e.uid}" data-do="target" data-uid="${e.uid}">
+        <div class="foes${run.combat.enemies.length > 1 ? ' many' : ''}">${run.combat.enemies.map(e => `<div class="actor foe ${run.combat.kind}${ENEMIES[e.id].small ? ' little' : ''}" data-foe="${e.id}" data-who="${e.uid}" data-do="target" data-uid="${e.uid}">
           <button class="intent" data-do="foe" data-uid="${e.uid}"></button>
           <button class="fig" data-do="target" data-uid="${e.uid}">${ACTORS[e.id]}</button><div class="under"></div></div>`).join('')}</div>
         <div class="banner" aria-hidden="true"></div>
@@ -76,6 +80,7 @@ export class CombatView {
     const { run } = this;
     if (!run.combat || !$('.combat', this.root)) return;
     $('.topwrap', this.root).innerHTML = topbar(run);
+    $('.combat', this.root).classList.toggle('turned', run.combat.enemies.some(e => e.phase));
     this.seen = forecast(run);
     this.renderActors();
     this.renderHand();
@@ -90,10 +95,11 @@ export class CombatView {
       const el = this.actor(e.uid), def = ENEMIES[e.id];
       el.classList.toggle('gone', e.hp <= 0);
       if (e.hp <= 0) continue;
-      $('.under', el).innerHTML = `<div class="fname">${def.name}</div><div class="bars">${bars(e.hp, e.maxHp, e.block)}</div><div class="chips">${chips(e)}</div>`;
+      $('.under', el).innerHTML = `<div class="fname">${def.name}</div><div class="bars">${bars(e.hp, e.maxHp, e.block, def.phase && !e.phase ? phaseLine(e) : 0)}</div><div class="chips">${chips(e)}${e.pending ? '<button class="chip turn" data-do="term" data-term="变招">将变招</button>' : ''}</div>`;
+      el.classList.toggle('phase2', !!e.phase);
       const it = $('.intent', el), seen = this.seen.foes[e.uid];
-      it.innerHTML = intentHtml(e, seen);
-      it.setAttribute('aria-label', `${def.name}的意图：${def.moves[e.move].map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
+      it.innerHTML = intentHtml(run, e, seen);
+      it.setAttribute('aria-label', `${def.name}的意图：${moveOf(e).map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
       $('.fig', el).setAttribute('aria-label', `选择目标：${def.name}，生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}`);
     }
   }
@@ -130,9 +136,9 @@ export class CombatView {
     const { run } = this, c = run.combat, cap = 8;
     const canMail = !c.envelope && !c.t.mailed && c.phase === 'player';
     $('.left', this.root).innerHTML = `
-      <div class="energy" title="能量" aria-label="能量 ${c.energy}"><b>${c.energy}</b><span>能量</span></div>
+      <div class="energy" title="能量" aria-label="能量 ${c.energy}${c.next.energy ? `，下回合多 ${c.next.energy}` : ''}"><b>${c.energy}</b><span>${c.next.energy ? `下回合+${c.next.energy}` : '能量'}</span></div>
       <button class="colors" data-do="term" data-term="风彩" aria-label="风彩 ${c.color}/${cap}"><span class="pips">${Array.from({ length: cap }, (_, i) => `<i class="${i < c.color ? 'on' : ''}" style="--h:${i}"></i>`).join('')}</span><b>风彩 ${c.color}/${cap}</b></button>
-      <button class="mailbox${c.envelope ? ' full' : ''}${this.sel?.uid && canMail ? ' ready' : ''}" data-do="mail" aria-label="${c.envelope ? `信封里是${CARDS[c.envelope.id].name}，下回合回到手里` : canMail ? '寄出选中的牌' : '本回合已寄过信'}">${icon('letter')}<span>${c.envelope ? `<b>${CARDS[c.envelope.id].name}</b><small>明天回手${(c.n.receives + 1) % 2 === 0 ? '，减 1 费' : ''}<br>新抽 ${Math.max(0, drawQuota(run, c.turn + 1) - 1)} 张</small>` : `<b>${canMail ? '寄给明天' : '今日已寄'}</b><small>${(c.n.receives + 1) % 2 === 0 ? '下封减 1 费' : '下封不减费'}</small>`}</span></button>`;
+      <button class="mailbox${c.envelope ? ' full' : ''}${this.sel?.uid && canMail ? ' ready' : ''}" data-do="mail" aria-label="${c.envelope ? `信封里是${CARDS[c.envelope.id].name}，下回合回到手里` : canMail ? '寄出选中的牌' : '本回合已寄过信'}">${icon('letter')}<span>${c.envelope ? `<b>${CARDS[c.envelope.id].name}</b><small>明天回手${(c.n.receives + 1) % 2 === 0 ? '，减 1 费' : ''}<br>新抽 ${Math.max(0, drawQuota(run, c.turn + 1) - 1) + c.next.draw} 张</small>` : `<b>${canMail ? '寄给明天' : '今日已寄'}</b><small>${(c.n.receives + 1) % 2 === 0 ? '下封减 1 费' : '下封不减费'}</small>`}</span></button>`;
     const left = playLimit(run) - c.t.plays;
     $('.right', this.root).innerHTML = `
       <div class="piles"><button data-do="pile" data-pile="draw" aria-label="抽牌堆 ${c.draw.length} 张">抽 <b>${c.draw.length}</b></button><button data-do="pile" data-pile="discard" aria-label="弃牌堆 ${c.discard.length} 张">弃 <b>${c.discard.length}</b></button><button data-do="pile" data-pile="exhaust" aria-label="消耗牌堆 ${c.exhaust.length} 张">耗 <b>${c.exhaust.length}</b></button><button data-do="log" aria-label="战斗记录">记录</button></div>
@@ -144,8 +150,10 @@ export class CombatView {
     if (f.win) return `<b class="safe">${prefix}敌人会先倒下</b>`;
     if (f.dead) return `<b class="lethal">${prefix}会被击倒</b>`;
     const later = [f.later.gust && `逆风失去 ${f.later.gust}`, f.later.poison && `中毒失去 ${f.later.poison}`].filter(Boolean);
+    const each = Object.entries(f.foes || {}).filter(([, v]) => v.through);
+    const split = each.length > 1 ? `<i class="split">（${each.map(([uid, v]) => `${ENEMIES[this.run.combat.enemies.find(e => e.uid === Number(uid)).id].name} ${v.through}`).join('，')}）</i>` : '';
     const now = f.loss ? `失去 ${f.loss} 生命` : later.length ? '攻击不会失血' : '不会失血';
-    return `<b class="${f.loss || later.length ? 'loss' : 'safe'}">${prefix}${now}${later.length ? `，下回合开始再因${later.join('、')}` : ''}</b>`;
+    return `<b class="${f.loss || later.length ? 'loss' : 'safe'}">${prefix}${now}${split}${later.length ? `，下回合开始再因${later.join('、')}` : ''}</b>`;
   }
 
   renderStrip() {
@@ -174,7 +182,7 @@ export class CombatView {
     const why = playBlocked(run, card), noMail = mailBlocked(run, card);
     const v = why ? null : previewAction(run, { type: 'play', uid: card.uid, target });
     el.innerHTML = `<div class="info"><h3>${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}<small>${cardCost(card)} 费${card.letter ? ' · 来信' : ''}</small><button class="more" data-do="cardInfo" aria-label="查看${def.name}详情">详情</button></h3>
-      <p class="cardtext">${textHtml(describe(card.id, card.up, liveContext(run, needsTarget(def) ? foe : null)))}</p>
+      <p class="cardtext">${textHtml(describe(card.id, card.up, liveContext(run, needsTarget(def) ? foe : null, card)))}</p>
       <p class="calc">${why || this.effectText(v)}</p></div>
       <div class="acts">${this.playButton('打出', why)}${btn('寄给明天', 'mail', { cls: 'mint', off: noMail })}${btn('收起', 'cancel', { cls: 'quiet' })}</div>`;
   }
@@ -194,10 +202,17 @@ export class CombatView {
       else if (f.lost || f.absorbed > 0) out.push(`${name}失去 ${f.lost}，余 ${f.hp}${f.absorbed > 0 ? `（格挡吸收 ${f.absorbed}）` : ''}`);
       if (!f.dead && f.vuln > 0) out.push(`易伤 +${f.vuln}`);
       if (!f.dead && f.weak > 0) out.push(`虚弱 +${f.weak}`);
+      if (!f.dead && f.poison > 0) out.push(`中毒 +${f.poison}`);
+      if (f.crossed) out.push(`${name}将变招`);
     }
     const gain = v.block - run.combat.player.block, color = v.color - run.combat.color;
     if (gain) out.push(`格挡 +${gain}`);
-    if (color) out.push(`风彩 ${color > 0 ? '+' : ''}${color}`);
+    if (color) out.push(`风彩 ${color > 0 ? '+' : ''}${color}（余 ${v.color}）`);
+    if (v.str) out.push(`力量 +${v.str}`);
+    if (v.dex) out.push(`敏捷 +${v.dex}`);
+    if (v.made) out.push(`彩羽签 +${v.made}`);
+    if (v.next.energy) out.push(`下回合能量 +${v.next.energy}`);
+    if (v.next.draw) out.push(`下回合多抽 ${v.next.draw}`);
     if (v.heal > 0) out.push(`生命 +${v.heal}`);
     if (v.unknown) out.push(`抽 ${v.unknown} 张（打出后揭晓）`);
     return `${out.length ? `${out.join('，')}。` : ''}${v.win ? '<b class="safe">战斗胜利</b>' : this.lossText(v.after, '打完就结束回合：')}`;
@@ -267,6 +282,7 @@ export class CombatView {
       else if (e.t === 'heal') { this.setHp('p', e.hp); this.float('p', `+${e.n}`, 'good'); await wait(120); }
       else if (e.t === 'die') { this.actor(e.who)?.classList.add('dying'); await wait(320); }
       else if (e.t === 'trigger') this.glow(e.id);
+      else if (e.t === 'phase') { this.actor(e.uid)?.classList.add('phase2'); $('.combat', this.root).classList.add('turned'); this.banner(e.title); await wait(620); }
       else if (e.t === 'turn') { this.banner(`第 ${e.turn} 回合`); await wait(120); break; }
     }
     if (over) await wait(260);

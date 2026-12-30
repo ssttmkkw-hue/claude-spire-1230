@@ -2,13 +2,17 @@
 import { CARDS } from '../src/data/cards.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { forecast, needsTarget, playBlocked, mailBlocked, previewAction } from '../src/core/combat.js';
-import { nodeById, reachable } from '../src/core/map.js';
-import { canUpgrade, optionBlocked, pickReason, removePrice, sleepAmount } from '../src/core/run.js';
+import { nodeById, reachable, routesFrom } from '../src/core/map.js';
+import { canUpgrade, charterOpen, charterTargets, optionBlocked, pickReason, removePrice, sleepAmount } from '../src/core/run.js';
 import { EVENTS } from '../src/data/events.js';
+import { POTIONS } from '../src/data/potions.js';
 
 const CARD_VALUE = {
   sixshears: 9, ribbon: 6, longday: 8, sevenwindow: 9, cloudparcel: 7, bluesail: 7, finchtail: 5, rainbowline: 6,
   goldwhistle: 5, skywell: 5, kitedock: 5, eaves: 4, cornerstone: 5, foldreply: 2, masttip: 3, sailknot: 1, shuttle: 0,
+  twinkites: 6, dawnmist: 5, skyport: 4, sunsetnet: 6, cloudruler: 6, lowpass: 5, shuttlebox: 5, duskgather: 8, lampship: 7,
+  wavecrest: 7, windsleeve: 4, prismpedal: 7, cloudtailor: 5, clearsign: 7, thousandsails: 7, dawnlower: 8, sandfold: 6,
+  bellpaddle: 3, bridgenote: 4, calmsail: 5, twoshores: 5, dawnbell: 7, starrite: 7,
 };
 const score = c => CARD_VALUE[c.id] + (c.up ? 1.5 : 0);
 
@@ -16,11 +20,12 @@ function evaluate(run, f) {
   const c = run.combat;
   if (c.result === 'win') return 10000 + run.hp * 10;
   if (f.dead) return -10000 - f.loss;
-  const foe = c.enemies.reduce((s, e) => s + e.hp + (e.hp > 0 ? 6 - e.vuln * 2.5 : 0), 0);
+  const foe = c.enemies.reduce((s, e) => s + (e.hp > 0 ? Math.max(0, e.hp - e.poison * 1.5) + 6 - e.vuln * 2.5 - Math.min(e.weak, 3) + Math.min(e.block, 12) * 0.3 : 0), 0);
   const low = run.hp < 25 ? 1.8 : 1.25;
-  const powers = c.powers.reduce((s, p) => s + { longday: 16, ribbon: 9, skywell: 6 }[p.id], 0);
+  const powers = c.powers.reduce((s, p) => s + ({ longday: 16, ribbon: 9, skywell: 6, clearsign: 13, starrite: 11, cloudtailor: 7, twoshores: 7 }[p.id] || 0), 0);
   const left = c.hand.filter(k => !k.id).length;
-  return -foe - f.loss * low + c.color * 0.9 + powers + left * 3 + Math.min(c.envelope ? 4 + score(c.envelope) * 0.5 : 0, 9);
+  const later = c.next.energy * 5 + c.next.draw * 3 + c.player.str * 5 + c.player.dex * 4;
+  return later - foe - f.loss * low + c.color * 0.9 + powers + left * 3 + Math.min(c.envelope ? 4 + score(c.envelope) * 0.5 : 0, 9);
 }
 
 /** 深度优先搜索；遇到未知抽牌即停，由下一步重新规划。 */
@@ -56,7 +61,12 @@ export function planCombat(run) {
   const c = run.combat;
   for (let slot = 0; slot < run.potions.length; slot++) {
     const id = run.potions[slot];
-    const target = c.enemies.find(e => e.hp > 0).uid;
+    const target = [...c.enemies].filter(e => e.hp > 0).sort((a, b) => b.hp - a.hp || a.uid - b.uid)[0].uid;
+    const hard = c.kind !== 'normal', fresh = c.turn === 1;
+    if (id && POTIONS[id].blocked?.(run)) continue;
+    if ((id === 'ambermorn' || id === 'wisteria') && hard && fresh) return [{ type: 'potion', slot, target }];
+    if (id === 'snowplume' && danger.loss >= 12 && (hard || danger.dead)) return [{ type: 'potion', slot }];
+    if ((id === 'tidesoda' || id === 'bluebell') && hard && c.turn >= 2 && c.energy >= 3) return [{ type: 'potion', slot }];
     if (id === 'honeydew' && run.maxHp - run.hp >= 12 && (run.hp < 30 || danger.dead)) return [{ type: 'potion', slot }];
     if (id === 'silverfizz' && danger.loss >= 12 && (c.kind !== 'normal' || danger.dead)) return [{ type: 'potion', slot }];
     if (id === 'emberwash' && c.kind !== 'normal') return [{ type: 'potion', slot, target }];
@@ -80,11 +90,15 @@ const forgePick = run => run.deck.filter(canUpgrade).sort((a, b) => score(b) - s
 export function decide(run) {
   switch (run.phase) {
     case 'map': {
-      const nodes = reachable(run).map(id => nodeById(run.map, id));
-      // 露帆湾走右线拿遗物，其余在血线允许时走右线。
-      const right = run.hp / run.maxHp > (run.act === 1 ? 0.6 : 0.75);
-      return { type: 'travel', node: (nodes.find(n => n.lane === (right ? 'r' : 'l')) || nodes[0]).id };
+      // 比较每个落脚点后面最好的一条路线。血量足就多打精英，不足就绕开；委托仍可完成时加分。
+      const ratio = run.hp / run.maxHp;
+      const worth = { normal: 1.5, elite: ratio > 0.7 ? 5 : ratio > 0.5 ? 1 : -6, shop: run.gold >= 100 ? 3 : 1, event: 2, rest: ratio < 0.6 ? 4 : 2, boss: 0 };
+      const rate = id => Math.max(...routesFrom(run.map, [nodeById(run.map, id)]).map(r => r.reduce((s, n, i) => s + worth[n.type] * (i ? 0.8 : 1), 0))) + (charterOpen(run, [id]) ? 2 : 0);
+      const best = reachable(run).map(id => [rate(id), id]).sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]))[0];
+      return { type: 'travel', node: best[1] };
     }
+    case 'charter': return { type: 'charter', kind: run.act < 3 ? 'gold' : 'plain' };
+    case 'delivery': return run.charter.state === 'ready' ? { type: 'deliver', uid: charterTargets(run).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0].uid } : { type: 'leaveDelivery' };
     case 'combat': return nextCombatStep(run);
     case 'reward': {
       const r = run.reward;
@@ -121,7 +135,18 @@ export function decide(run) {
       const open = id => !optionBlocked(run, EVENTS[run.event.id].options.find(o => o.id === id));
       if (run.event.id === 'twins') return open('swap') ? { type: 'event', option: 'swap', uid: worst(run, 'transformBasic').uid } : { type: 'leaveEvent' };
       if (run.event.id === 'rainbath') return { type: 'event', option: run.hp > 40 && open('gamble') ? 'gamble' : 'dry' };
-      return { type: 'event', option: open('front') ? 'front' : 'back' };
+      if (run.event.id === 'observatory') return { type: 'event', option: open('front') ? 'front' : 'back' };
+      const healthy = run.hp > 45, leave = { type: 'leaveEvent' }, go = (option, extra) => ({ type: 'event', option, ...extra });
+      const forge = (mode, n = 1) => run.deck.filter(c => !pickReason(mode, c, run)).sort((a, b) => score(b) - score(a) || a.uid - b.uid).slice(0, n).map(c => c.uid);
+      switch (run.event.id) {
+        case 'whalecart': return healthy ? go('push') : open('ride') ? go('ride', { uid: forge('upgradeBasic')[0] }) : leave;
+        case 'whitebox': return healthy && open('drop') ? go('drop', { uid: worst(run, 'remove').uid }) : open('bless') ? go('bless') : leave;
+        case 'flowerclock': return healthy && open('rewind') ? go('rewind', { uids: forge('upgrade', 2) }) : open('basket') ? go('basket') : leave;
+        case 'lampbreeze': return open('lend') ? go('lend', { slot: run.potions.findIndex(Boolean) }) : open('blow') ? go('blow', { uid: worst(run, 'remove').uid }) : leave;
+        case 'latestamp': return healthy && open('double') ? go('double', { uid: forge('copy')[0] || worst(run, 'copy').uid }) : open('blur') ? go('blur', { uid: worst(run, 'transform').uid }) : leave;
+        case 'returnticket': return run.hp < run.maxHp - 15 && open('bench') ? go('bench') : run.hp > 60 && open('store') ? go('store', { uids: [worst(run, 'remove').uid] }) : leave;
+        default: return leave;
+      }
     }
   }
   throw new Error(`代理不认识阶段 ${run.phase}`);

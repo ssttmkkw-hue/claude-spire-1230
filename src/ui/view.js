@@ -2,9 +2,10 @@
 import { CARDS, RARITY, TYPE, POOL } from '../data/cards.js';
 import { RELICS, RELIC_RARITY } from '../data/relics.js';
 import { POTIONS } from '../data/potions.js';
-import { ACTS, GLOSSARY } from '../data/acts.js';
+import { ACTS, CHARTERS, GLOSSARY } from '../data/acts.js';
 import { describe, plainText } from '../core/describe.js';
-import { cardCost } from '../core/combat.js';
+import { cardCost, drawQuota } from '../core/combat.js';
+import { sleepBase } from '../core/run.js';
 import { val } from '../data/cards.js';
 import { cardArt } from '../art/cards.js';
 import { icon, relicIcon, potionIcon } from '../art/icons.js';
@@ -18,6 +19,7 @@ export const cardName = c => `${CARDS[c.id].name}${c.up ? '（已升级）' : ''
 
 export const textHtml = parts => parts.map(p => {
   if (typeof p === 'string') return esc(p);
+  if (p.s) return `<span class="when ${p.met ? 'met' : 'unmet'}">${esc(p.s)}</span>`;
   const cls = p.live === undefined || p.live === p.v ? '' : p.live > p.v ? ' class="up"' : ' class="down"';
   return `<b${cls}>${p.live ?? p.v}</b>`;
 }).join('');
@@ -30,13 +32,13 @@ export function cardFace(card, live = null) {
   return `<span class="cost${cost < base ? ' cut' : ''}">${cost}</span>
   <span class="cname">${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}</span>
   <span class="cart">${cardArt(card.id)}</span>
-  <span class="ctext">${textHtml(describe(card.id, card.up, live))}</span>
+  <span class="ctext">${textHtml(describe(card.id, card.up, live && live.for ? live.for(card) : live))}</span>
   <span class="cmeta"><em>${TYPE[def.type]}</em><em>${RARITY[def.rarity]}${['basic', 'temp'].includes(def.rarity) ? '' : ` ${STARS[def.rarity]}`}</em></span>
   ${card.letter ? `<span class="stamp">来信${card.discount ? '·减 1 费' : ''}</span>` : ''}`;
 }
 export function cardLabel(card, live) {
   const def = CARDS[card.id];
-  return `${cardName(card)}，${live ? cardCost(card) : val(def.cost, card.up)} 费${TYPE[def.type]}，${plainText(describe(card.id, card.up, live))}${card.letter ? '来信' : ''}`;
+  return `${cardName(card)}，${live ? cardCost(card) : val(def.cost, card.up)} 费${TYPE[def.type]}，${plainText(describe(card.id, card.up, live && live.for ? live.for(card) : live))}${card.letter ? '来信' : ''}`;
 }
 export const cardClass = card => `card t-${CARDS[card.id].type} r-${CARDS[card.id].rarity}`;
 /** attrs 为空时渲染成静态牌。 */
@@ -66,7 +68,32 @@ export function topbar(run, { map = true } = {}) {
   </header>`;
 }
 
-export const relicRow = id => `<div class="row">${relicIcon(id)}<div><b>${RELICS[id].name}</b><small>${RELIC_RARITY[RELICS[id].rarity]}遗物</small><p>${RELICS[id].text}</p></div></div>`;
+/** combat 为当前战斗时附上剩余次数。 */
+export const relicRow = (id, combat = null, self = {}) => {
+  const def = RELICS[id], state = combat && def.state?.(combat, self);
+  return `<div class="row" data-row="${id}">${relicIcon(id)}<div><b>${def.name}</b><small>${RELIC_RARITY[def.rarity]}遗物</small>${state ? `<small class="state">${state}</small>` : ''}<p>${def.text}</p></div></div>`;
+};
+/** 航标遗物对现有构筑的影响，选取前展示。 */
+export function relicImpact(run, id) {
+  const count = f => run.deck.filter(c => f(CARDS[c.id], c)).length;
+  const after = { ...run, relics: [...run.relics, { id }] };
+  const quota = t => `${drawQuota(run, t)} → ${drawQuota(after, t)}`;
+  switch (id) {
+    case 'tidemast': return `第 1 回合抽牌 ${quota(1)} 张。牌组里有 ${count((d, c) => val(d.cost, c.up) >= 2)} 张 2 费以上的牌用得上多出的能量。`;
+    case 'moongovernor': return `牌组里有 ${count((d, c) => !val(d.cost, c.up))} 张 0 费牌，连打时更容易碰到上限。`;
+    case 'fireflycoach': return `奇数回合抽牌 ${quota(1)} 张，偶数回合 ${quota(2)} 张。`;
+    case 'dawnport': return `牌组里有 ${count(d => d.type === 'attack')} 张攻击牌受益于力量。安睡基础回复 ${sleepBase(run)} → ${sleepBase(after)}。`;
+    default: return '';
+  }
+}
+/** 委托进度小签。open 为按现有路线是否还能完成。 */
+export function charterTag(run, open) {
+  const ch = run.charter;
+  if (!ch) return '';
+  const def = CHARTERS[ch.kind], n = Math.min(ch.nodes.length, def.need);
+  const word = { ready: '待交付', done: '已交付', missed: '未完成' }[ch.state] || (n >= def.need ? '已达成，去第 9 层交付' : open ? `进度 ${n}/${def.need}` : '来不及了');
+  return `<div class="charter ${ch.kind}${ch.state === 'open' && !open && n < def.need ? ' lost' : ''}"><b>${def.name}</b><strong>${word}</strong><p>${def.goal}</p></div>`;
+}
 export const potionRow = id => `<div class="row">${potionIcon(id)}<div><b>${POTIONS[id].name}</b><p>${POTIONS[id].text}</p></div></div>`;
 export const glossary = (filter = null) => `<dl class="gloss">${Object.entries(GLOSSARY).filter(([k]) => !filter || filter.includes(k)).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 export const keywordsOf = card => {
