@@ -44,9 +44,16 @@ async function start() {
   const waiting = new Map(), handlers = [];
   sock.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); } else handlers.forEach(h => h(m));
+    if (m.id) { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); } else handlers.forEach(h => h(m));
   };
-  const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const id = ++n; waiting.set(id, { ok, no }); sock.send(JSON.stringify({ id, method, params, sessionId })); });
+  // 虚拟机被快照暂停后，Chrome 偶尔整个卡住、不再答复。给每条命令一个期限，宁可报错重来，也不无限等下去。
+  // 按秒计数而不是设一个长定时，这样暂停期间跳走的墙钟不会被算成超时。
+  const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
+    const id = ++n; let left = 60;
+    const late = setInterval(() => { if (--left) return; clearInterval(late); waiting.delete(id); no(new Error(`浏览器没有答复：${method}`)); }, 1000);
+    waiting.set(id, { ok: v => { clearInterval(late); ok(v); }, no: e => { clearInterval(late); no(e); } });
+    sock.send(JSON.stringify({ id, method, params, sessionId }));
+  });
   /** 新开一个标签页，与其他标签页共用本地存储。 */
   const open = async () => {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
@@ -106,6 +113,9 @@ async function start() {
     return page;
   };
   const page = await open();
+  // 先真的跳转一次，确认渲染进程是活的；不行就换一个浏览器重来。
+  const alive = await Promise.race([page.cmd('Page.navigate', { url: 'data:text/html,ok' }).then(() => page.eval('document.readyState')).then(() => true, () => false), new Promise(r => setTimeout(r, 15000, false))]);
+  if (!alive) { sock.close(); proc.kill('SIGKILL'); throw new Error('浏览器启动后没有反应'); }
   page.open = open;
   page.close = async () => { sock.close(); const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); };
   return page;

@@ -49,6 +49,7 @@ export class Battle {
     this.depth = 0;
     this.atoms = 0;
     this.unknown = 0; // 预览中无法揭示的抽牌数
+    this.basic = 0;
   }
 
   get c() { return this.run.combat; }
@@ -97,12 +98,14 @@ export class Battle {
       const n = p.poison;
       p.poison--;
       this.loseLife(n, '中毒');
+      this.fade(p, 'poison');
       if (this.over) return;
     }
     c.energy = Math.min(LIMITS.energy, baseEnergy(run) + c.next.energy);
     const quota = drawQuota(run, c.turn);
     const extra = c.next.draw;
     c.next = { energy: 0, draw: 0 };
+    this.push({ t: 'refill', energy: c.energy });
     let received = 0;
     if (c.envelope) {
       const card = c.envelope;
@@ -115,11 +118,12 @@ export class Battle {
       card.letter = true;
       card.discount = c.n.receives % 2 === 0 ? 1 : 0;
       c.hand.push(card);
-      this.push({ t: 'receive', uid: card.uid });
+      this.push({ t: 'receive', uid: card.uid, card: { ...card }, nth: c.n.receives });
       this.log(`收到来信“${this.nameOf(card)}”${card.discount ? '，本回合费用减 1' : ''}`);
       this.emit('received', { nth: c.n.receives });
     }
     this.draw(Math.max(0, quota - received));
+    this.basic = this.unknown; // 推演下回合时，把基础新抽与额外抽牌分开报
     if (extra) this.draw(extra);
     this.emit('turnStart');
     if (!this.over) c.phase = 'player';
@@ -157,7 +161,7 @@ export class Battle {
     if (def.type === 'power') c.n.powers++;
     if (ctx.letter) c.n.letters++;
     if (!this.preview) run.stats.plays++;
-    this.push({ t: 'play', uid, id: card.id, up: card.up, kind: def.type, target: target?.uid });
+    this.push({ t: 'play', uid, id: card.id, up: card.up, kind: def.type, target: target?.uid, cost, letter: ctx.letter });
     this.log(`打出“${this.nameOf(card)}”${ctx.letter ? '（来信）' : ''}，花 ${cost} 能量`);
 
     this.body = true;
@@ -167,6 +171,7 @@ export class Battle {
     if (def.type === 'power') c.powers.push({ uid: card.uid, id: card.id, up: card.up, turnUses: 0 });
     else if (def.exhaust || def.rarity === 'temp') c.exhaust.push(card);
     else c.discard.push(card);
+    this.push({ t: 'settle', uid, card: { ...card }, to: def.type === 'power' ? 'powers' : def.exhaust || def.rarity === 'temp' ? 'exhaust' : 'discard' });
     this.body = false;
     this.emit('played', { type: def.type, letter: ctx.letter, letters: c.n.letters, attacks: c.t.attacks, powers: c.n.powers }, listeners);
     this.emit('settled');
@@ -188,7 +193,7 @@ export class Battle {
       run.stats.mails++;
       run.stats.mailed[card.id] = (run.stats.mailed[card.id] || 0) + 1;
     }
-    this.push({ t: 'mail', uid });
+    this.push({ t: 'mail', uid, card: { ...card } });
     this.log(`把“${this.nameOf(card)}”寄给下一回合`);
     this.emit('mailed', { nth: c.n.mails });
     this.emit('settled');
@@ -208,7 +213,7 @@ export class Battle {
       need(target, '请先选择一个敌人');
     }
     run.potions[slot] = null;
-    this.push({ t: 'potion', id });
+    this.push({ t: 'potion', id, slot, target: target?.uid });
     this.log(`使用药水“${def.name}”`);
     this.body = true;
     def.use(this, target);
@@ -232,19 +237,29 @@ export class Battle {
     if (this.over) return;
     if (c.buds >= BLOOM.cost) this.bloom(true);
     if (this.over) return;
+    const burnt = [];
     for (const zone of ['hand', 'draw', 'discard']) {
       const temp = c[zone].filter(k => k.id && CARDS[k.id].rarity === 'temp');
       c[zone] = c[zone].filter(k => !temp.includes(k));
       temp.forEach(clean);
       c.exhaust.push(...temp);
+      burnt.push(...temp.map(k => k.uid));
     }
     c.hand.forEach(clean);
     c.discard.push(...c.hand.filter(k => k.id));
     c.hand = [];
     c.energy = 0;
+    this.push({ t: 'sweep', burnt });
     this.log(`本回合小结：造成 ${c.t.dealt} 伤害，得 ${c.t.gained} 格挡，${this.budCap ? `开花 ${c.t.blooms} 次` : `花 ${c.t.spent} 风彩（${c.t.spends} 次）`}`);
-    if (p.weak > 0) p.weak--;
-    for (const e of this.living) decayVuln(e);
+    if (p.weak > 0) { p.weak--; this.fade(p, 'weak'); }
+    for (const e of this.living) this.decayVuln(e);
+  }
+
+  /** 层数自然减少，只通知表现层，不另写记录。 */
+  fade(who, key) { this.push({ t: 'fade', who: who === this.p ? 'p' : who.uid, key, now: who[key] }); }
+  decayVuln(who) {
+    if (who.vulnFresh) who.vulnFresh = false;
+    else if (who.vuln > 0) { who.vuln--; this.fade(who, 'vuln'); }
   }
 
   enemyRound() {
@@ -256,30 +271,36 @@ export class Battle {
       const def = ENEMIES[e.id];
       this.push({ t: 'enemyAct', uid: e.uid });
       e.block = 0;
-      if (c.turn >= ENEMY_GUST_ROUND) e.str = Math.min(LIMITS.stat, e.str + 1);
+      if (c.turn >= ENEMY_GUST_ROUND) {
+        e.str = Math.min(LIMITS.stat, e.str + 1);
+        this.push({ t: 'status', who: e.uid, key: 'str', now: e.str, text: '逆风 力量 +1', good: true });
+      }
       if (e.poison > 0) {
         const n = e.poison;
         e.poison--;
-        this.log(`${def.name}因中毒失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
+        this.log(`${def.name}因中毒失去 ${this.hurt(e, n, { direct: true, source: '中毒' }).lost} 生命`);
+        this.fade(e, 'poison');
         this.checkDeaths();
         if (this.over) return;
         if (e.hp <= 0) continue;
       }
       const shown = moveOf(e);
       for (const op of shown) {
+        this.push({ t: 'op', uid: e.uid, op: op.op, times: op.t || 1 });
         this.enemyOp(e, def, op);
         if (this.over) return;
       }
-      if (e.weak > 0) e.weak--;
+      if (e.weak > 0) { e.weak--; this.fade(e, 'weak'); }
       // 越过半血只挂标志。已公开的行动做完才换循环，蓄势预告的那一击也要兑现。
       if (e.pending && !shown.some(op => op.op === 'charge')) {
         Object.assign(e, { phase: 1, move: 0, pending: false });
         this.push({ t: 'phase', uid: e.uid, title: def.phase.title });
         this.log(`${def.name}变招：${def.phase.title}`);
       } else e.move = (e.move + 1) % movesOf(e).length;
+      this.push({ t: 'ready', uid: e.uid, move: e.move });
     }
     this.foeTurn = false;
-    decayVuln(p);
+    this.decayVuln(p);
   }
 
   enemyOp(e, def, op) {
@@ -301,7 +322,7 @@ export class Battle {
       this.log(`${def.name}正在蓄势`);
     } else if (op.op === 'str') {
       e.str = Math.min(LIMITS.stat, e.str + op.n);
-      this.push({ t: 'status', who: e.uid, text: `力量 +${op.n}`, good: true });
+      this.push({ t: 'status', who: e.uid, key: 'str', now: e.str, text: `力量 +${op.n}`, good: true });
       this.log(`${def.name}得 ${op.n} 力量`);
     } else if (op.op === 'weak') this.addStatus(p, 'weak', op.n, def.name);
     else if (op.op === 'vuln') this.addStatus(p, 'vuln', op.n, def.name);
@@ -410,7 +431,7 @@ export class Battle {
     const [card] = c.hand.splice(i, 1);
     clean(card);
     c.discard.push(card);
-    this.push({ t: 'discard', uid: card.uid });
+    this.push({ t: 'discard', uid: card.uid, card: { ...card } });
     this.log(`弃掉“${this.nameOf(card)}”`);
   }
 
@@ -422,7 +443,7 @@ export class Battle {
   promise(key, n, text) {
     this.tick();
     this.c.next[key] += n;
-    this.push({ t: 'status', who: 'p', text, good: true });
+    this.push({ t: 'status', who: 'p', next: { ...this.c.next }, text, good: true });
     this.log(text);
   }
 
@@ -444,7 +465,7 @@ export class Battle {
   }
 
   /** 返回本次的 dmg 原始伤害、absorbed 格挡吸收、lost 实际失血、over 过量伤害。 */
-  hurt(e, dmg, { direct = false } = {}) {
+  hurt(e, dmg, { direct = false, source } = {}) {
     const h = splitDamage(dmg, direct ? 0 : e.block, e.hp), { absorbed, lost } = h;
     e.block -= absorbed;
     e.hp -= lost;
@@ -454,7 +475,7 @@ export class Battle {
       this.push({ t: 'cross', who: e.uid });
       this.log(`${ENEMIES[e.id].name}生命降到一半以下，做完已公开的行动后变招`);
     }
-    this.push({ t: 'hurt', who: e.uid, ...h, hp: e.hp, block: e.block, direct });
+    this.push({ t: 'hurt', who: e.uid, ...h, hp: e.hp, block: e.block, direct, source });
     return h;
   }
 
@@ -462,14 +483,14 @@ export class Battle {
   directAll(n, label) {
     this.tick();
     for (const e of this.living) {
-      this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
+      this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true, source: label }).lost} 生命`);
     }
     this.checkDeaths();
   }
 
   directDamage(e, n, label) {
     this.tick();
-    this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true }).lost} 生命`);
+    this.log(`${label}使${ENEMIES[e.id].name}失去 ${this.hurt(e, n, { direct: true, source: label }).lost} 生命`);
     this.checkDeaths();
   }
 
@@ -503,7 +524,7 @@ export class Battle {
 
   checkDeaths() {
     if (this.over) return;
-    if (this.run.hp <= 0) { this.c.result = 'lose'; this.queue = []; return; }
+    if (this.run.hp <= 0) { this.c.result = 'lose'; this.queue = []; this.push({ t: 'end', win: false }); return; }
     for (const e of this.c.enemies) {
       if (e.hp <= 0 && !e.dead) {
         e.dead = true;
@@ -512,7 +533,7 @@ export class Battle {
         this.log(`${ENEMIES[e.id].name}退场`);
       }
     }
-    if (!this.living.length) { this.c.result = 'win'; this.queue = []; }
+    if (!this.living.length) { this.c.result = 'win'; this.queue = []; this.push({ t: 'end', win: true }); }
   }
 
   block(n, fromCard = false) {
@@ -579,7 +600,7 @@ export class Battle {
   gainEnergy(n) {
     this.tick();
     this.c.energy = Math.min(LIMITS.energy, this.c.energy + n);
-    this.push({ t: 'energy', n });
+    this.push({ t: 'energy', n, energy: this.c.energy });
     this.log(`得 ${n} 能量`);
   }
 
@@ -588,7 +609,7 @@ export class Battle {
   stat(key, name, n) {
     this.tick();
     this.p[key] = Math.min(LIMITS.stat, this.p[key] + n);
-    this.push({ t: 'status', who: 'p', text: `${name} +${n}`, good: true });
+    this.push({ t: 'status', who: 'p', key, now: this.p[key], text: `${name} +${n}`, good: true });
     this.log(`得 ${n} ${name}`);
   }
 
@@ -606,7 +627,7 @@ export class Battle {
     const name = { weak: '虚弱', vuln: '易伤', poison: '中毒' }[key];
     who[key] = Math.min(LIMITS.poison, who[key] + n);
     if (key === 'vuln') who.vulnFresh = true;
-    this.push({ t: 'status', who: who === this.p ? 'p' : who.uid, text: `${name} +${n}`, good: false });
+    this.push({ t: 'status', who: who === this.p ? 'p' : who.uid, key, now: who[key], text: `${name} +${n}`, good: false });
     this.log(who === this.p ? `${source}施加 ${n} 层${name}` : `${ENEMIES[who.id].name}得 ${n} 层${name}`);
   }
 
@@ -626,24 +647,26 @@ export class Battle {
         if (!c.discard.length) return;
         c.draw = shuffle(this.run, 'shuffle', c.discard);
         c.discard = [];
-        this.push({ t: 'shuffle' });
+        this.push({ t: 'shuffle', n: c.draw.length });
         this.log('弃牌堆洗回抽牌堆');
       }
       const card = c.draw.pop();
       c.hand.push(card);
-      this.push({ t: 'draw', uid: card.uid });
+      this.push({ t: 'draw', uid: card.uid, card: { ...card } });
     }
   }
 
   make(id, n) {
     const { c, run } = this;
+    const cards = [];
     for (let i = 0; i < n; i++) {
       this.tick();
       const card = { uid: run.nextUid++, id, up: false, src: null };
+      cards.push({ card: { ...card }, to: c.hand.length < LIMITS.hand ? 'hand' : 'discard' });
       if (c.hand.length < LIMITS.hand) c.hand.push(card);
       else { c.discard.push(card); this.log(`手牌已满，“${CARDS[id].name}”进入弃牌堆`); }
     }
-    this.push({ t: 'status', who: 'p', text: `生成 ${n} 张${CARDS[id].name}`, good: true });
+    this.push({ t: 'make', cards, text: `生成 ${n} 张${CARDS[id].name}` });
     this.log(`生成 ${n} 张“${CARDS[id].name}”`);
   }
 
@@ -706,11 +729,6 @@ export function splitDamage(dmg, block, hp) {
 const hitText = h => `${h.dmg} 点伤害${h.absorbed ? `，格挡吸收 ${h.absorbed}` : ''}，失去 ${h.lost} 生命${h.over ? `，溢出 ${h.over}` : ''}`;
 
 function clean(card) { delete card.letter; delete card.discount; }
-
-function decayVuln(who) {
-  if (who.vulnFresh) who.vulnFresh = false;
-  else if (who.vuln > 0) who.vuln--;
-}
 
 /** 牌面写明的基数加值：本回合已花风彩、本场开花次数、敌方中毒总和。 */
 export function baseBonus(c, e) {
@@ -807,6 +825,37 @@ function finishForecast(x, hpBefore) {
   const later = c.result ? { gust: 0, poison: 0 } : { gust: gustLoss(c.turn + 1), poison: c.player.poison };
   const dead = c.result === 'lose' || (!c.result && run.hp <= later.gust + later.poison);
   return { loss: braced - run.hp, healed: braced - hpBefore, later, dead, win: c.result === 'win', foes };
+}
+
+/**
+ * 推演“做完这一步就结束回合”之后，下回合开始时必定成立的事：回手的信与费用、基础新抽、额外抽牌、能量与开场增益。
+ * 只报张数，不看牌堆顺序。撑不到下回合或战斗已结束时返回 null。
+ */
+function outlook(state) {
+  const x = new Battle(previewCopy(state), { preview: true }), { run } = x, c = run.combat;
+  x.closeTurn();
+  if (!x.over) x.enemyRound();
+  if (x.over) return null;
+  const was = { ...c.player };
+  x.unknown = 0;
+  x.beginTurn();
+  if (x.over) return null;
+  const letter = c.hand.find(k => k.letter);
+  return {
+    letter: letter ? { id: letter.id, up: letter.up, cost: cardCost(letter), cut: !!letter.discount } : null,
+    draw: x.basic, extra: x.unknown - x.basic, energy: c.energy, block: c.player.block,
+    str: c.player.str - was.str, dex: c.player.dex - was.dex, color: c.color, buds: c.buds,
+  };
+}
+
+/** 现在就结束回合：敌方整轮的失血，加上下回合开场。 */
+export const endPlan = run => { const after = forecast(run); return { after, dawn: after.dead || after.win ? null : outlook(run) }; };
+
+/** 寄出一张牌再结束回合：即时触发、敌方整轮的失血，加上来信费用与下回合抽牌。不能寄时返回 { error }。 */
+export function mailPlan(run, uid) {
+  const v = previewAction(run, { type: 'mail', uid });
+  if (!v.error) v.dawn = v.after.dead || v.after.win ? null : outlook(v.run);
+  return v;
 }
 
 /** 推演打出一张牌（或寄出、用药）后的可见变化。 */

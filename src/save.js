@@ -61,6 +61,16 @@ export { validateRun };
 
 const read = text => { try { return JSON.parse(text)?.run ?? null; } catch { return null; } };
 
+/** motion 为 auto 时跟随系统。旧版只有 calm 一个开关，读到时换算过来。 */
+export function cleanPrefs(p) {
+  const old = p && typeof p === 'object' ? p : {}, part = (v, d) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : d);
+  return {
+    helped: old.helped === true, muted: old.muted === true,
+    motion: ['auto', 'std', 'fast', 'calm'].includes(old.motion) ? old.motion : old.calm === true ? 'calm' : 'auto',
+    volume: part(old.volume, 0.8), music: part(old.music, 0.6), sfx: part(old.sfx, 0.8),
+  };
+}
+
 export class Store {
   constructor(storage) {
     this.storage = storage;
@@ -119,8 +129,6 @@ export class Store {
 
   clear() { try { this.storage.removeItem(RUN_KEY); this.base = null; } catch { this.ok = false; } }
 
-  prefs() {
-    try { return { calm: false, helped: false, ...JSON.parse(this.storage.getItem(PREF_KEY) || '{}') }; } catch { return { calm: false, helped: false }; }
-  }
+  prefs() { try { return cleanPrefs(JSON.parse(this.storage.getItem(PREF_KEY) || '{}')); } catch { return cleanPrefs({}); } }
   savePrefs(p) { try { this.storage.setItem(PREF_KEY, JSON.stringify(p)); } catch { this.ok = false; } }
 }

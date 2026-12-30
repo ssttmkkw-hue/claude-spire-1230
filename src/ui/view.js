@@ -19,6 +19,21 @@ const HOLES = { common: 1, fine: 2, rare: 3 };
 const rarityMark = r => (r === 'basic' ? '<i class="office"></i>' : '<i class="hole"></i>'.repeat(HOLES[r] || 0));
 export const cardName = c => `${CARDS[c.id].name}${c.up ? '（已升级）' : ''}`;
 
+/** 界面共用的小状态，由 app 维护。 */
+export const shared = { muted: false };
+export const muteBtn = () => `<button class="tool mute" data-do="mute" aria-pressed="${shared.muted}" aria-label="${shared.muted ? '声音已关，点按打开' : '声音已开，点按静音'}">${icon(shared.muted ? 'mute' : 'sound')}</button>`;
+
+/** 能在重绘后再次找到同一个控件的选择器。 */
+const KEYS = ['uid', 'index', 'node', 'pile', 'slot', 'option', 'kind', 'char', 'relic', 'term', 'motion'];
+export const focusKey = el => (el?.dataset?.do ? `[data-do="${el.dataset.do}"]${KEYS.filter(k => k in el.dataset).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('')}` : null);
+/** 局部重绘前记住焦点，重绘后放回原来的控件。 */
+export function holdFocus(root, fn) {
+  const el = document.activeElement, key = root.contains(el) && focusKey(el), foe = el?.classList?.contains('fig');
+  fn();
+  if (!key || (el.isConnected && !el.disabled && document.activeElement === el)) return;
+  (foe ? $(`.foe .fig${key}`, root) : $(`${key}:not(:disabled)`, root))?.focus({ preventScroll: true });
+}
+
 export const textHtml = parts => parts.map(p => {
   if (typeof p === 'string') return esc(p);
   if (p.s) return `<span class="when ${p.met ? 'met' : 'unmet'}">${esc(p.s)}</span>`;
@@ -65,10 +80,10 @@ export function topbar(run, { map = true } = {}) {
     <div class="stat" title="金币" aria-label="金币 ${run.gold}">${icon('gold')}<b>${run.gold}</b></div>
     <div class="slots">${potions}</div>
     <div class="relics">${run.relics.map(r => `<button class="relic" data-do="relics" data-relic="${r.id}" aria-label="遗物：${RELICS[r.id].name}" title="${RELICS[r.id].name}：${RELICS[r.id].text}">${relicIcon(r.id)}</button>`).join('')}</div>
-    <button class="relicbag" data-do="relics" aria-label="查看 ${run.relics.length} 件遗物">${relicIcon(run.relics[0].id)}<b>${run.relics.length}</b></button>
+    <button class="relicbag" data-do="relics" aria-label="查看 ${run.relics.length} 件遗物">${run.relics.length ? relicIcon(run.relics[0].id) : ""}<b>${run.relics.length}</b></button>
     <nav>${map ? `<button class="tool" data-do="viewMap" aria-label="查看航线">${icon('map')}</button>` : ''}
     <button class="tool" data-do="viewDeck" aria-label="查看牌组，共 ${run.deck.length} 张">${icon('deck')}<b>${run.deck.length}</b></button>
-    <button class="tool" data-do="menu" aria-label="菜单">${icon('menu')}</button></nav>
+    ${muteBtn()}<button class="tool" data-do="menu" aria-label="菜单">${icon('menu')}</button></nav>
   </header>`;
 }
 

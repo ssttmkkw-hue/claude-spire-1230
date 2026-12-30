@@ -10,7 +10,7 @@
 
 ## 本地运行
 
-第 4 轮已完成，首次评审的意见已逐条处理。岚沐和禾铃都能从选角玩到结局，全部 72 种永久牌、2 种临时牌、18 件遗物、8 种药水、21 种敌人和 9 个事件都能遇到，失败后可以用同一角色和种子重来。目前只有顺风难度，还没有音乐和音效。内容、画面记录与已知限制见 [开发进度](./progress.md)。在仓库根目录使用 Python 3 启动本地静态服务器。
+第 5 轮已完成，战斗动效、原创配乐与音效、键鼠和触屏操作都已接入。岚沐和禾铃都能从选角玩到结局，全部 72 种永久牌、2 种临时牌、18 件遗物、8 种药水、21 种敌人和 9 个事件都能遇到，失败后可以用同一角色和种子重来。目前只有顺风难度。声音在第一次点按后开始，标题和战斗界面右上角都能静音。内容、画面记录与已知限制见 [开发进度](./progress.md)。在仓库根目录使用 Python 3 启动本地静态服务器。
 
 ```sh
 python3 -m http.server 3000 --bind 127.0.0.1
@@ -30,6 +30,8 @@ node tests/simulate.mjs --policy all --runs 100     # 两名角色、两种代�
 node tests/simulate.mjs --replay tests/replays/ling-plan-1003-win.json   # 重放一局保存好的记录
 node tests/browser/run.mjs [截图目录]               # 用真实点按走完整局，并检查六种视口
 node tests/browser/run.mjs [截图目录] --fast        # 跳过整局航行，只查交互与布局
+node tests/browser/round5.mjs [截图目录]            # 动画模式、声音、拖拽、长按与纯键盘，ONLY=3,4 可只跑某几段
+node tests/browser/audio.mjs [导出目录]             # 离线渲染全部配乐和音效，量响度与削波，可导出 wav 试听
 ```
 
 ## 代码位置
@@ -39,7 +41,8 @@ node tests/browser/run.mjs [截图目录] --fast        # 跳过整局航行，�
 |`src/data/`|卡牌、敌人、遗物、药水、事件和词语定义，数值只写在这里|
 |`src/core/`|战斗与整局规则，不依赖页面。`act(run, action)` 是唯一写入口|
 |`src/art/`|角色、场景、卡图和图标的矢量绘制|
-|`src/ui/`|页面渲染、输入与动画回放|
+|`src/ui/`|页面渲染。`ledger.js` 逐条记账，`timeline.js` 管时序与回收，`motion.js`、`effects.js` 是动作和特效，`input.js` 统一键鼠与触屏|
+|`src/audio/`|合成引擎、乐谱、配乐调度和音效配方，没有音频文件|
 |`src/save.js`|本地存档的写入、回读、旧版迁移和旧页面拒写|
 |`src/validate.js`|存档内容校验，不能安全继续的一律拒绝|
 |`tests/`|规则测试、跑局代理、整局记录（`tests/replays/`）、旧版存档样本（`tests/fixtures/`）和浏览器回归|

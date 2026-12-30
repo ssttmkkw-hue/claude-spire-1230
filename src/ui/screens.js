@@ -9,7 +9,7 @@ import { foesOf, postcard } from '../core/postcard.js';
 import { ACTORS } from '../art/actors.js';
 import { harbor, SCENES, VIGNETTES } from '../art/scenes.js';
 import { icon, nodeIcon, potionIcon, relicIcon } from '../art/icons.js';
-import { ACTS, CARDS, POTIONS, RELICS, btn, cardHtml, charterTag, esc, relicImpact, sortDeck, topbar } from './view.js';
+import { ACTS, CARDS, POTIONS, RELICS, btn, muteBtn, cardHtml, charterTag, esc, relicImpact, sortDeck, topbar } from './view.js';
 
 const frame = (run, cls, body, opts) => `<main class="screen page ${cls} act${run.act}"><div class="backdrop" data-scene="act${run.act}">${SCENES[run.act]}</div>${topbar(run, opts)}<div class="body">${body}</div></main>`;
 
@@ -18,6 +18,7 @@ export function title(app) {
   const go = saved?.run && !saved.run.result;
   return `<main class="screen title"><div class="backdrop">${harbor(0)}</div>
     <h1><span>风寄晴屿</span><small>把今天用不上的，寄给明天</small></h1>
+    <nav class="corner">${muteBtn()}<button class="tool" data-do="settings" aria-label="声音与动画设置">${icon('gear')}</button></nav>
     <div class="ticket"><p class="no">晴邮局 · 末班夜航</p>
       ${saved?.error ? `<p class="warn">上次的航程读不出来：${esc(saved.error)}。原存档会保留到你重新出发为止。</p>` : ''}
       ${go ? `${btn('继续航程', 'continue', { cls: 'gold big' })}<p class="sub">${CHARACTERS[saved.run.char].name}，${ACTS[saved.run.act - 1].name}${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}，生命 ${saved.run.hp}/${saved.run.maxHp}${saved.migrated ? '。旧版航程已补齐，可以接着走' : ''}</p>` : ''}

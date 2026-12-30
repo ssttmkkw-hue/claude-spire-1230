@@ -125,7 +125,7 @@ const sunloom = wrap(`${shadow(170, 136)}
 <g class="a-arm"><path d="M62 128C40 118 18 124 6 142" fill="none" stroke="#5a4a8a" stroke-width="9"/><path d="M-2 138l24-12 8 26-26 8z" fill="url(#coral)"/><path d="M18 142c30 18 70 10 100-14" fill="none" stroke="#d95051" stroke-width="2.500"/></g>`, 340);
 
 /** 各部件的旋转轴，写在各自画布坐标里：颈、肩、尾根与着地点。动作只绕这些点转，脚底不会离地。 */
-const PIVOTS = {
+export const PIVOTS = {
   lan: { head: [110, 110], arm: [138, 126], tail: [92, 116], body: [110, 186] }, ling: { head: [110, 108], arm: [140, 126], tail: [76, 110], body: [110, 192] },
   windbun: { tail: [168, 160], body: [110, 226], arm: [104, 194] }, saltconch: { tail: [150, 210], head: [66, 200], arm: [46, 190], body: [140, 206] },
   foldfinch: { tail: [150, 150], head: [84, 134], arm: [112, 136], body: [108, 198] }, bellorb: { tail: [110, 76], body: [110, 220], head: [110, 150], arm: [110, 180] },

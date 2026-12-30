@@ -8,11 +8,14 @@ import { formula, liveContext } from '../core/describe.js';
 import { DEFS } from '../art/defs.js';
 import { ACTORS } from '../art/actors.js';
 import { Store } from '../save.js';
-import { CombatView, moveText } from './combat.js';
+import { CombatView, foeName, moveText } from './combat.js';
+import { Input } from './input.js';
+import { MOTIONS, MS, Timeline } from './timeline.js';
+import { Audio } from '../audio/index.js';
 import * as S from './screens.js';
-import { $, $$, btn, CARDS, cardHtml, cardName, esc, glossary, keywordsOf, POTIONS, potionRow, relicRow, RELICS, sortDeck } from './view.js';
+import { $, $$, btn, CARDS, cardHtml, cardName, esc, glossary, keywordsOf, POTIONS, potionRow, relicRow, RELICS, muteBtn, shared, sortDeck } from './view.js';
 
-const root = $('#app'), sheet = $('#sheet'), toastEl = $('#toast');
+const root = $('#app'), sheet = $('#sheet'), toastEl = $('#toast'), tipEl = $('#tip'), veil = $('#veil');
 let storage;
 try { storage = window.localStorage; } catch { storage = { getItem: () => null, setItem() { throw new Error('不可用'); }, removeItem() {} }; }
 const store = new Store(storage);
@@ -21,8 +24,12 @@ const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const app = {
   run: null, meta: { ms: 0 }, screen: 'title', saved: null, seedDraft: '', char: 'lan', pickedNode: null,
   prefs: store.prefs(),
-  get calm() { return this.prefs.calm || motion.matches; },
-  dispatch, render, paint,
+  audio: new Audio(),
+  /** 当前表现模式。选了“自动”就跟随系统的减少动态偏好。 */
+  get motion() { return this.prefs.motion !== 'auto' ? this.prefs.motion : motion.matches ? 'calm' : 'std'; },
+  get calm() { return this.motion === 'calm'; },
+  get rate() { return MOTIONS[this.motion].rate; },
+  dispatch, render, paint, score,
 };
 const combat = new CombatView(root, app);
 let clock = Date.now(), warned = false, sheetPick = null, toastTimer = 0;
@@ -59,7 +66,7 @@ function dispatch(action) {
   if (stale()) return false;
   const before = app.run;
   const r = act(before, { rev: before.rev, ...action });
-  if (!r.ok) { toast(r.error); return false; }
+  if (!r.ok) { toast(r.error); app.audio.sfx('deny'); return false; }
   const now = Date.now();
   app.meta.ms += Math.min(now - clock, 120000);
   clock = now;
@@ -68,11 +75,12 @@ function dispatch(action) {
   if (before.combat && !r.run.combat && !r.run.result && !app.prefs.helped) { app.prefs.helped = true; store.savePrefs(app.prefs); }
   if (!persist()) return false;
   if (before.combat && action.type !== 'abandon' && action.type !== 'dropPotion') {
-    combat.play(r.ev, action, () => {
-      if (app.run.combat) { combat.update(); if (action.type === 'endTurn') combat.guard = performance.now() + 350; } else render();
+    combat.play(before, r.ev, action, () => {
+      if (app.run.combat) { combat.update(); if (action.type === 'endTurn') combat.guard = performance.now() + 350; settleFocus(); } else { render(); chime(action, before, app.run); }
     });
+    score();
   } else if (before.combat && r.run.combat) { combat.sel = null; combat.update(); }
-  else render({ keep: before.phase === r.run.phase });
+  else { render({ keep: before.phase === r.run.phase, ev: r.ev }); chime(action, before, r.run); }
   return true;
 }
 
@@ -84,19 +92,103 @@ function paint(html) {
   if (old && now?.dataset.scene === old.dataset.scene) now.replaceWith(old);
 }
 
-function render({ keep = false } = {}) {
-  document.body.classList.toggle('calm', app.calm);
+/** 非战斗动作的提示音，由前后状态的差别决定。 */
+function chime(action, before, after) {
+  const { audio } = app, up = r => r.deck.filter(c => c.up).length;
+  if (after.result) return; // 结局由配乐接手
+  if (['travel', 'sail'].includes(action.type)) audio.sfx('sail');
+  else if (up(after) > up(before) && after.deck.length === before.deck.length) audio.sfx('upgrade');
+  else if (after.relics.length > before.relics.length) audio.sfx('reward');
+  else if (after.hp > before.hp && !before.combat) audio.sfx(action.type === 'sleep' ? 'rest' : 'heal');
+  else if (after.hp < before.hp && !before.combat) audio.sfx('hurt');
+  else if (before.combat && after.phase === 'reward') audio.sfx('coin', { at: 0.35 });
+  else if (after.gold !== before.gold) audio.sfx('coin');
+  else if (after.deck.length > before.deck.length) audio.sfx('receive');
+  else if (after.deck.length < before.deck.length) audio.sfx('exhaust');
+  else if (after.potions.some((p, i) => p && p !== before.potions[i])) audio.sfx('potion');
+}
+
+/** 当前画面该放哪一首。同一首只换层次，由音频模块判断。 */
+function score() {
   const { run } = app;
+  if (app.screen !== 'run') { app.audio.scene('title'); return; }
+  if (run.result) app.audio.scene(run.result === 'win' ? 'win' : 'lose');
+  else if (run.combat) app.audio.scene(run.combat.kind, { act: run.act, high: (combat.face?.combat ?? run.combat).enemies.some(e => e.phase) });
+  else app.audio.scene(`act${run.act}`);
+}
+
+/** 换场的遮片只盖在新画面上，不挡操作；被打断就直接撤掉。 */
+let crossing = null, where = '';
+function cross(place, act) {
+  const from = where;
+  where = place;
+  if (!from || from === place) return;
+  crossing?.cancel();
+  veil.className = '';
+  if (!app.rate) return;
+  const tl = crossing = new Timeline(app.rate), grand = act !== null && act !== Number(from.split('/')[1] || act) && place !== 'title/' && !from.startsWith('title');
+  veil.className = grand ? 'chart' : 'mark';
+  const done = () => { if (crossing === tl) veil.className = ''; };
+  if (grand) {
+    for (const [el, x] of [[veil.children[0], -101], [veil.children[1], 101]]) tl.animate(el, [{ transform: 'none' }, { transform: 'none', offset: 0.25 }, { transform: `translateX(${x}%)` }], { duration: MS.act, easing: 'cubic-bezier(.6,0,.3,1)', fill: 'forwards', done });
+    tl.animate(veil.children[2], [{ transform: 'translate(-50%,-50%) rotate(-24deg) scale(1.5)', opacity: 0 }, { transform: 'translate(-50%,-50%) rotate(-10deg) scale(1)', opacity: 1, offset: 0.2 }, { transform: 'translate(-50%,-50%) rotate(-10deg) scale(1)', opacity: 1, offset: 0.55 }, { transform: 'translate(-50%,-50%) rotate(-4deg) scale(.9)', opacity: 0 }], { duration: MS.act, fill: 'forwards' });
+  } else {
+    tl.animate(veil.children[0], [{ transform: 'none' }, { transform: 'translateX(-103%) skewX(-4deg)' }], { duration: MS.node, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards', done });
+    tl.animate(veil.children[2], [{ transform: 'translate(-50%,-50%) rotate(-10deg)', opacity: 1 }, { transform: 'translate(-140%,-50%) rotate(-22deg)', opacity: 0 }], { duration: MS.node, fill: 'forwards' });
+  }
+}
+
+/** 键盘玩家在画面重绘后仍有落点。鼠标和触屏不受影响。 */
+function settleFocus() {
+  if (input.kind !== 'key' || sheet.open) return;
+  const at = document.activeElement;
+  if (at && at !== document.body && at.isConnected && !at.closest('.foe')) return;
+  const fight = $('.combat', root);
+  (fight ? $('.hand .card:not(.dim)', root) || $('.end', root) : input.first(root))?.focus({ preventScroll: !!fight });
+}
+
+function render({ keep = false, ev = null } = {}) {
+  document.body.classList.toggle('calm', app.calm);
+  combat.flush(); combat.playing = null; combat.shown = null; root.removeAttribute('aria-busy');
+  untip();
+  const { run } = app;
+  cross(app.screen === 'run' ? `${run.phase}/${run.act}/${run.at}` : `${app.screen}/`, app.screen === 'run' ? run.act : null);
   const y = keep ? $('.body', root)?.scrollTop : 0;
   if (app.screen === 'title') { app.saved = store.load(); paint(S.title(app)); }
   else if (app.screen === 'select') paint(S.select(app));
-  else if (run.phase === 'combat') combat.mount();
+  else if (run.phase === 'combat') combat.mount(ev);
   else paint(run.phase === 'over' ? S.over(run, app.meta) : S[run.phase](run, app));
   if (app.screen === 'run' && ['map', 'charter'].includes(run.phase)) {
     const sc = $('.scroller', root), at = $('.node.picked', root) || $('.node.can', root);
     sc.scrollTop = at ? at.offsetTop - sc.clientHeight * 0.62 : sc.scrollHeight;
   } else if (y) $('.body', root).scrollTop = y;
   window.scrollTo(0, 0);
+  if (!keep) input.turned();
+  score();
+  settleFocus();
+}
+
+/* ---------- 悬停说明（只给鼠标） ---------- */
+
+let tipTimer = 0;
+function untip() { clearTimeout(tipTimer); tipEl.className = ''; }
+function tip(el) {
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    if (!el.isConnected || sheet.open || combat.playing) return;
+    const d = el.dataset, c = combat.run?.combat, r = root.getBoundingClientRect();
+    let html = '';
+    if (d.do === 'card' && c) { const card = combat.hand.find(k => k.uid === Number(d.uid)); if (card) html = glossary(keywordsOf(card)) + sumsOf(card); } else if (d.do === 'term') html = `<b>${d.term}</b><p>${GLOSSARY[d.term]}</p>`;
+    else if (d.do === 'powers') html = `<b>能力</b>${[...new Set(c.powers.map(p => cardName(p)))].map(n => `<p>${n}</p>`).join('')}`;
+    else if (d.relic) { const own = app.run.relics.find(k => k.id === d.relic); html = relicRow(d.relic, app.run.combat, own); } else if (d.slot) html = potionRow(app.run.potions[Number(d.slot)]);
+    else if (d.do === 'foe' && c) { const e = c.enemies.find(k => k.uid === Number(d.uid)); html = `<b>${foeName(c, e)}</b><p>${ENEMIES[e.id].note}</p><p>点开查看完整行动循环。</p>`; }
+    if (!html || html === glossary([])) return;
+    tipEl.innerHTML = html;
+    tipEl.className = 'show';
+    const a = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    tipEl.style.left = `${Math.max(8, Math.min(r.width - w - 8, a.left + a.width / 2 - w / 2))}px`;
+    tipEl.style.top = `${a.top - h - 12 > 4 ? a.top - h - 12 : a.bottom + 10}px`;
+  }, 380);
 }
 
 function toast(text) {
@@ -111,11 +203,13 @@ function toast(text) {
 function openSheet(head, body, footer = '', cls = '') {
   sheet.className = cls;
   sheet.innerHTML = `<header><h2>${head}</h2><button class="btn quiet" data-do="close">关闭</button></header><div class="content">${body}</div>${footer ? `<footer>${footer}</footer>` : ''}`;
+  untip();
   if (!sheet.open) sheet.showModal();
   $('.content', sheet).scrollTop = 0;
+  if (input.kind === 'key') input.first(sheet)?.focus();
 }
 const closeSheet = () => { if (sheet.open) sheet.close(); };
-sheet.addEventListener('close', () => { sheetPick = null; sheet.innerHTML = ''; });
+sheet.addEventListener('close', () => { sheetPick = null; sheet.innerHTML = ''; settleFocus(); });
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
 
 function confirmSheet(head, text, label, fn) {
@@ -150,9 +244,10 @@ const sumsOf = card => {
 const cycle = (moves, now, head) => `<h3>${head}</h3><ol class="moves">${moves.map((m, i) => `<li class="${i === now ? 'now' : ''}">${m.map(moveText).join('，')}${i === now ? '（下一步）' : ''}</li>`).join('')}</ol>`;
 
 const HELP = `<p>你是晴邮局最后一班船的送信人。穿过三片云海，打倒守住风站的首领，把灯点亮。</p>
-<h3>一个回合</h3><p>每回合有 3 点能量，通常抽 5 张牌。选牌后按“打出”，攻击牌也可以直接点敌人。敌人头顶写着下一步要做什么，数字已经算好各种加减。没打出的手牌在回合结束时弃掉。</p>
+<h3>一个回合</h3><p>每回合有 3 点能量，通常抽 5 张牌。选牌后按“打出”，攻击牌也可以直接点敌人，用鼠标还能把牌拖过去。按钮下方写着打出、寄出和现在结束各会失去多少生命。敌人头顶写着下一步要做什么，数字已经算好各种加减。没打出的手牌在回合结束时弃掉。</p>
 <h3>寄给明天</h3><p>每回合可以免费寄出一张手牌。它下回合必定回到手里，占掉一张抽牌数。每收到第二封，那封信当回合减 1 费。敌人防守时，把贵的牌寄出去很划算。</p>
 <h3>委托</h3><p>每幕开始会收到两封委托，选一封带上。抵达第 9 层时核对一次，完成就有报酬，没完成也不受罚。海图旁边随时能看到进度，以及走哪条路还来得及。</p>
+<h3>操作</h3><p>触屏：点一下选牌，再点敌人或按钮；按住牌或敌人约半秒看详情。鼠标：悬停看说明，点选或拖出牌面，右键取消。键盘：方向键移动，回车确认，数字键选牌，M 寄信，E 结束回合，Esc 取消或关闭。动画播放时点任意处可以跳过。</p>
 <h3>词语</h3>${glossary()}`;
 
 /* ---------- 操作表 ---------- */
@@ -189,9 +284,17 @@ const DO = {
   reread() { closeSheet(); DO.continue(); },
   help() { openSheet('航海小抄', HELP); },
   menu() {
-    openSheet('菜单', `<div class="menu">${btn('航海小抄', 'help')}<button class="btn" data-do="calm" aria-pressed="${app.prefs.calm}">减少动态效果：${app.prefs.calm ? '开' : '关'}</button>${btn('回到标题（自动保存）', 'toTitle')}${btn('结束这次航程', 'abandonAsk', { cls: 'danger' })}</div><p class="dimtext">送信人：${CHARACTERS[app.run.char].name}　种子：${esc(app.run.seed)}　存档版本 ${SAVE_VERSION}</p>`, '', 'small');
+    openSheet('菜单', `<div class="menu">${btn('航海小抄', 'help')}${btn('声音与动画', 'settings')}${btn('回到标题（自动保存）', 'toTitle')}${btn('结束这次航程', 'abandonAsk', { cls: 'danger' })}</div><p class="dimtext">送信人：${CHARACTERS[app.run.char].name}　种子：${esc(app.run.seed)}　存档版本 ${SAVE_VERSION}</p>`, '', 'small');
   },
-  calm() { app.prefs.calm = !app.prefs.calm; store.savePrefs(app.prefs); document.body.classList.toggle('calm', app.calm); DO.menu(); },
+  settings() {
+    const { prefs } = app, bar = (k, name) => `<label class="slide"><span>${name}</span><input type="range" min="0" max="100" step="5" value="${Math.round(prefs[k] * 100)}" data-vol="${k}" aria-label="${name}"><output>${Math.round(prefs[k] * 100)}</output></label>`;
+    openSheet('声音与动画', `<h3>声音</h3><button class="btn wide" data-do="muteHere" aria-pressed="${prefs.muted}">${prefs.muted ? '已静音，点按打开声音' : '声音已开，点按静音'}</button>${bar('volume', '总音量')}${bar('music', '音乐')}${bar('sfx', '音效')}
+      <h3>动画</h3><div class="modes" role="group" aria-label="动画速度">${Object.entries(MOTIONS).map(([k, m]) => `<button class="btn" data-do="motion" data-motion="${k}" aria-pressed="${app.motion === k}">${m.name}</button>`).join('')}</div>
+      <p class="dimtext">${prefs.motion === 'auto' ? `还没有选过，现在跟随系统设置：${MOTIONS[app.motion].name}。` : '已按你的选择固定。'}减少动态会去掉位移和粒子，数字与文字照常显示。</p>${prefs.motion === 'auto' ? '' : btn('改回跟随系统', 'motion', { cls: 'quiet', data: 'data-motion="auto"' })}`, '', 'small');
+  },
+  motion(d) { app.prefs.motion = d.motion; store.savePrefs(app.prefs); document.body.classList.toggle('calm', app.calm); combat.skip(); DO.settings(); $(`[data-motion="${d.motion === 'auto' ? app.motion : d.motion}"]`, sheet)?.focus(); },
+  mute() { setMuted(!app.prefs.muted); },
+  muteHere() { setMuted(!app.prefs.muted); DO.settings(); },
   toTitle() { combat.skip(); closeSheet(); DO.title(); },
   abandonAsk() { confirmSheet('结束这次航程？', '这一程会直接结算，不能继续。', '结束航程', () => { closeSheet(); dispatch({ type: 'abandon' }); }); },
   close: closeSheet,
@@ -212,21 +315,25 @@ const DO = {
   },
   log() { openSheet('战斗记录', `<ol class="log">${(app.run.combat?.log || app.run.lastLog).slice(-60).reverse().map(l => `<li><i>${l.turn}</i>${esc(l.text)}</li>`).join('')}</ol>`); },
   cardInfo(d) {
-    const card = d.id ? { id: d.id, up: d.up === '1' } : combat.hand.find(k => k.uid === combat.sel?.uid);
+    const card = d.id ? { id: d.id, up: d.up === '1', ...(d.uid ? combat.hand.find(k => k.uid === Number(d.uid)) : {}) } : combat.hand.find(k => k.uid === combat.sel?.uid);
     if (!card) return;
     const base = { id: card.id, up: false }, up = { id: card.id, up: true }, temp = CARDS[card.id].rarity === 'temp';
     openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。回合结束时没打出就会消耗。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${CARDS[card.id].note ? `<p class="note">${CARDS[card.id].note}</p>` : ''}${sumsOf(card)}${glossary(keywordsOf(card))}`);
   },
   foe(d) {
-    if (combat.sel && combat.selNeedsTarget()) { DO.target(d); return; }
+    if (combat.sel && combat.selNeedsTarget() && !d.peek) { DO.target(d); return; }
     const e = app.run.combat.enemies.find(k => k.uid === Number(d.uid)), def = ENEMIES[e.id], seen = combat.seen.foes[e.uid];
     openSheet(def.name, `<div class="foeinfo"><div class="portrait">${ACTORS[e.id]}</div><div><p>${def.note}</p><p>生命 ${e.hp}/${e.maxHp}，格挡 ${e.block}，力量 ${e.str}</p><p>${seen.hits.length ? `本次攻击合计 <b>${seen.hits.reduce((a, b) => a + b, 0)}</b>，预计穿过格挡 <b>${seen.through}</b>。` : '本次不攻击。'}</p></div></div>${cycle(def.moves, e.phase ? -1 : e.move, def.phase ? '第一段行动循环' : '行动循环')}${def.phase ? `<p class="turning">${e.phase ? `已变招：${def.phase.title}` : e.pending ? `生命已过半，做完${movesOf(e)[e.move].some(o => o.op === 'charge') ? '蓄势和预告的那一击' : '这次行动'}就变招` : `生命首次降到 ${phaseLine(e)} 或以下时变招：${def.phase.title}`}。${def.phase.hint}</p>${cycle(def.phase.moves, e.phase ? e.move : -1, '第二段行动循环')}` : ''}<p class="dimtext">循环里写的是基础数值，头顶的数字已计入力量、虚弱与易伤。</p>`);
   },
 
   /* 战斗 */
-  card(d) { combat.toggleCard(Number(d.uid)); },
+  card(d) {
+    combat.toggleCard(Number(d.uid));
+    if (input.kind !== 'key' || !combat.sel) return;
+    (combat.selNeedsTarget() ? $(`.foe .fig[data-uid="${combat.target()}"]`, root) : $('.strip [data-do="confirm"]:not(:disabled)', root))?.focus({ preventScroll: true });
+  },
   target(d) {
-    combat.aimed = Number(d.uid);
+    if (!combat.sel || !combat.selNeedsTarget()) combat.aimed = Number(d.uid);
     if (combat.sel && combat.selNeedsTarget()) combat.confirm(Number(d.uid));
     else DO.foe(d);
   },
@@ -316,32 +423,74 @@ const DO = {
 
 /* ---------- 输入 ---------- */
 
-document.addEventListener('click', e => {
-  if (combat.playing?.blocking && !sheet.open) { e.preventDefault(); e.stopPropagation(); combat.skip(); return; }
-  const el = e.target.closest('[data-do]');
-  if (!el) return;
-  if (el.getAttribute('aria-disabled') === 'true') { toast($('em', el.parentElement)?.textContent || '现在不能选'); return; }
-  DO[el.dataset.do]?.(el.dataset, el);
-}, true);
+/** 点了会发声的控件。出牌、寄信、结束回合有自己的声音，这里只管其余按钮。 */
+const QUIET = new Set(['confirm', 'mail', 'endTurn', 'travel', 'target', 'mute', 'sleep']);
+const input = new Input({ root, sheet, combat, act: {
+  tap(el) {
+    if (el.getAttribute('aria-disabled') === 'true') { toast($('em', el.parentElement)?.textContent || '现在不能选'); app.audio.sfx('deny'); return; }
+    if (!QUIET.has(el.dataset.do)) app.audio.sfx('tap');
+    DO[el.dataset.do]?.(el.dataset, el);
+  },
+  /** 拖起一张牌等于选中它，预览照常显示。 */
+  lift(uid) {
+    if (app.run.combat.pending) { toast('先选好要弃的牌'); return false; }
+    combat.select({ uid });
+    return true;
+  },
+  drop(uid, zone) {
+    if (!combat.sel || combat.sel.uid !== uid || !zone) { combat.select(null); return; }
+    const aim = combat.selNeedsTarget();
+    if (zone.kind === 'mail') DO.mail();
+    else if (aim && zone.kind === 'foe') combat.confirm(zone.uid);
+    else if (!aim) combat.confirm();
+    else combat.select(null);
+  },
+  /** 触屏长按：手牌看牌面与词语，敌人看行动循环，其余牌看升级前后。 */
+  hold(el) {
+    const { run } = app;
+    if (el.matches('.hand .card')) { const card = combat.hand.find(k => k.uid === Number(el.dataset.uid)); if (card) DO.cardInfo({ id: card.id, up: card.up ? '1' : '0', uid: card.uid }); } else if (el.matches('.foe') && !sheet.open) DO.foe({ uid: el.dataset.who, peek: true });
+    else if (el.matches('.chip, .relic')) DO[el.dataset.do]?.(el.dataset, el);
+    else if (el.matches('.slot') && run.potions[el.dataset.slot] && !sheet.open) openSheet('药水', potionRow(run.potions[el.dataset.slot]), '', 'small');
+    else if (el.matches('.card') && !sheet.open) {
+      const i = Number(el.dataset.index), id = { takeCard: run.reward?.cards?.[i], buyCard: run.shop?.cards[i] }[el.dataset.do];
+      if (id) DO.cardInfo({ id: id.id, up: id.up ? '1' : '0' });
+    }
+  },
+  cancel() { if (combat.sel && app.run?.combat) combat.select(null); },
+  tip, untip,
+} });
 
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !sheet.open && combat.sel && app.run?.combat) combat.select(null);
+function setMuted(v) {
+  app.prefs.muted = shared.muted = v;
+  store.savePrefs(app.prefs);
+  app.audio.apply(app.prefs);
+  for (const b of $$('.mute')) b.outerHTML = muteBtn();
+  if (!v) { app.audio.unlock(); app.audio.sfx('tap'); }
+}
+sheet.addEventListener('input', e => {
+  const k = e.target.dataset?.vol;
+  if (!k) return;
+  app.prefs[k] = Number(e.target.value) / 100;
+  $('output', e.target.parentElement).textContent = e.target.value;
+  app.audio.apply(app.prefs);
 });
-document.addEventListener('contextmenu', e => {
-  if (app.run?.combat && combat.sel && !sheet.open) { e.preventDefault(); combat.select(null); }
-});
-// 指向敌人时按该目标刷新预览。
-document.addEventListener('pointerover', e => {
-  const uid = Number(e.target.closest?.('.foe')?.dataset.who);
-  if (uid && app.run?.combat && combat.sel && !combat.playing && combat.aimed !== uid) { combat.aimed = uid; combat.renderStrip(); }
-});
+sheet.addEventListener('change', e => { if (e.target.dataset?.vol) { store.savePrefs(app.prefs); app.audio.sfx('coin'); } });
+// 浏览器只允许在用户操作里开声音，之后每次操作顺便确认一下是否被系统打断。
+for (const type of ['pointerup', 'keydown', 'click']) document.addEventListener(type, () => { if (!app.prefs.muted) app.audio.unlock(); }, true);
+/** 切到后台：声音挂起，画面直接对齐到已提交的状态。回来时接着放同一首。 */
+function shade() { app.audio.hide(document.hidden); if (document.hidden) { combat.skip(); combat.flush(); crossing?.cancel(); veil.className = ''; } }
+document.addEventListener('visibilitychange', shade);
+window.addEventListener('pagehide', () => app.audio.hide(true));
+
 // 别的页面写了存档，或本页从后台回来时，立即核对是否已经过时。
 window.addEventListener('storage', stale);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) stale(); });
-window.addEventListener('pageshow', stale);
+window.addEventListener('pageshow', () => { app.audio.hide(document.hidden); stale(); });
 motion.addEventListener('change', () => document.body.classList.toggle('calm', app.calm));
 window.addEventListener('error', () => toast('出了点小状况，刷新后可从上一步继续'));
 
 $('#defs').innerHTML = DEFS;
+shared.muted = app.prefs.muted;
+app.audio.apply(app.prefs);
 render();
-export { app, RELICS };
+export { app, combat, input, RELICS };
