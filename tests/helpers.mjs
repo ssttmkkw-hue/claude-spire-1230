@@ -2,8 +2,8 @@ import { newRun } from '../src/core/run.js';
 import { Battle } from '../src/core/combat.js';
 
 /** 直接搭出一个待输入的战斗局面。牌写成 'id'、'id+' 或对象。 */
-export function scene({ hand = [], draw = [], discard = [], enemies = ['windbun'], relics = [], ...rest } = {}) {
-  const run = newRun({ seed: 'test' });
+export function scene({ hand = [], draw = [], discard = [], enemies = ['windbun'], relics = [], char = 'lan', ...rest } = {}) {
+  const run = newRun({ seed: 'test', char });
   run.relics = relics.map(id => ({ id }));
   run.phase = 'combat';
   run.charter = { kind: 'plain', nodes: [], state: 'open' };

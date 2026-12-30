@@ -19,7 +19,7 @@ export function title(app) {
     <h1><span>风寄晴屿</span><small>把今天用不上的，寄给明天</small></h1>
     <div class="ticket"><p class="no">晴邮局 · 末班夜航</p>
       ${saved?.error ? `<p class="warn">上次的航程读不出来：${esc(saved.error)}。原存档会保留到你重新出发为止。</p>` : ''}
-      ${go ? `${btn('继续航程', 'continue', { cls: 'gold big' })}<p class="sub">${ACTS[saved.run.act - 1].name}${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}，生命 ${saved.run.hp}/${saved.run.maxHp}${saved.migrated ? '。旧版航程已补齐，可以接着走' : ''}</p>` : ''}
+      ${go ? `${btn('继续航程', 'continue', { cls: 'gold big' })}<p class="sub">${CHARACTERS[saved.run.char].name}，${ACTS[saved.run.act - 1].name}${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}，生命 ${saved.run.hp}/${saved.run.maxHp}${saved.migrated ? '。旧版航程已补齐，可以接着走' : ''}</p>` : ''}
       ${btn('新的航程', 'select', { cls: go ? 'big' : 'gold big' })}
       ${saved?.run?.result ? btn('看看上次的明信片', 'continue', { cls: 'quiet' }) : ''}
       ${btn('航海小抄', 'help', { cls: 'quiet' })}
@@ -27,14 +27,15 @@ export function title(app) {
 }
 
 export function select(app) {
-  const c = CHARACTERS.lan, r = RELICS[c.relic];
+  const c = CHARACTERS[app.char], r = RELICS[c.relic];
   return `<main class="screen select"><div class="backdrop">${SCENES[1]}</div>
     <div class="body"><header class="head">${btn('返回', 'title', { cls: 'quiet' })}<h1>谁来送这趟信</h1></header>
-    <div class="dossier"><div class="portrait">${ACTORS.lan}</div><div class="bio">
+    <div class="crew" role="group" aria-label="选择送信人">${Object.values(CHARACTERS).map(k => `<button class="mate" data-do="pickChar" data-char="${k.id}" aria-pressed="${k.id === c.id}"><span class="face">${ACTORS[k.id]}</span><b>${k.name}</b><small>${k.title}</small></button>`).join('')}</div>
+    <div class="dossier"><div class="portrait">${ACTORS[c.id]}</div><div class="bio">
       <h2>${c.name}<small>${c.title}</small></h2><p>${c.intro}</p>
       <ul class="facts"><li>${icon('hp')}生命 <b>${c.hp}</b></li><li>${icon('gold')}金币 <b>88</b></li><li>${icon('deck')}起始牌 <b>${c.deck.length}</b></li></ul>
       <div class="row">${relicIcon(c.relic)}<div><b>${r.name}</b><p>${r.text}</p></div></div>
-      <div class="row">${icon('color')}<div><b>风彩</b><p>上限 8，跨回合保留。攒起来一次花掉换爆发，或零散花费换格挡和抽牌。</p></div></div>
+      <div class="row">${icon(c.res.key)}<div><b>${c.res.name}</b><p>${c.res.text}</p></div></div>
       ${btn('查看起始牌组', 'viewStarter', { cls: 'quiet' })}
       <p class="mode"><b>顺风</b>标准难度，敌人与奖励按原定数值。</p>
       <label class="seed">航线种子<input id="seed" maxlength="24" autocomplete="off" spellcheck="false" value="${esc(app.seedDraft)}"><small>相同种子遇到相同的随机结果。清空则随机生成。</small></label>

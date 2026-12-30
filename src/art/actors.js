@@ -2,6 +2,7 @@
 import { INK } from './defs.js';
 import { wrap, shadow, shine } from './sprite.js';
 import { FOES } from './foes.js';
+import { ling } from './ling.js';
 
 const lan = wrap(`${shadow(108, 50)}
 <g class="a-tail"><path d="M92 112C60 118 34 140 14 178c14-2 22 2 26 10 10-6 20-6 28 2 6-12 16-20 30-22z" fill="url(#cape)"/>
@@ -120,4 +121,4 @@ const sunloom = wrap(`${shadow(170, 136)}
 <g class="p2" fill="none"><g class="a-spin"><g stroke="#ffe08a" stroke-width="7">${Array.from({ length: 16 }, (_, i) => `<path d="M170 ${i % 2 ? 26 : 12}V40" transform="rotate(${i * 22.5} 170 122)"/>`).join('')}</g><circle cx="170" cy="122" r="80" stroke="#fff8d8" stroke-width="4" stroke-dasharray="20 12"/></g><path d="M128 100l34 8M212 100l-34 8" stroke="#d95051" stroke-width="7"/></g>
 <g class="a-arm"><path d="M62 128C40 118 18 124 6 142" fill="none" stroke="#5a4a8a" stroke-width="9"/><path d="M-2 138l24-12 8 26-26 8z" fill="url(#coral)"/><path d="M18 142c30 18 70 10 100-14" fill="none" stroke="#d95051" stroke-width="2.500"/></g>`, 340);
 
-export const ACTORS = { lan, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom, ...FOES };
+export const ACTORS = { lan, ling, windbun, tideidol, organship, parasoldeer, louverwarden, clockstag, glassotter, skyferry, sunloom, ...FOES };

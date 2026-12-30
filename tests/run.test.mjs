@@ -25,11 +25,11 @@ const at = (type, patch = {}, actNo = 1) => {
 /** 直接进入指定事件。 */
 const event = (id, patch = {}) => at('event', { events: [id], ...patch }, EVENTS[id].act);
 
-test('第 2 轮内容数量', () => {
-  eq(PERMANENT.length, 40); eq(Object.keys(CARDS).length, 41); eq(RELIC_LIST.length, 17); eq(POTION_LIST.length, 8);
+test('内容数量：72 种永久牌、2 种临时牌、18 遗物、8 药水、21 敌人、9 事件', () => {
+  eq(PERMANENT.length, 72); eq(Object.keys(CARDS).length, 74); eq(RELIC_LIST.length, 18); eq(POTION_LIST.length, 8);
   eq(ENEMY_LIST.length, 21); eq(EVENT_LIST.length, 9);
   const n = (p, r) => pool(p, r).length;
-  assert.deepEqual(['basic', 'common', 'fine', 'rare'].map(r => n('lan', r)), [4, 12, 10, 6]);
+  for (const who of ['lan', 'ling']) assert.deepEqual(['basic', 'common', 'fine', 'rare', 'temp'].map(r => n(who, r)), [4, 12, 10, 6, 1]);
   assert.deepEqual(['common', 'fine', 'rare'].map(r => n('shared', r)), [3, 3, 2]);
 });
 

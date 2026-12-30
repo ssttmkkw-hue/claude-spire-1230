@@ -17,7 +17,7 @@ const store = new Store(storage);
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const app = {
-  run: null, meta: { ms: 0 }, screen: 'title', saved: null, seedDraft: '', pickedNode: null,
+  run: null, meta: { ms: 0 }, screen: 'title', saved: null, seedDraft: '', char: 'lan', pickedNode: null,
   prefs: store.prefs(),
   get calm() { return this.prefs.calm || motion.matches; },
   dispatch, render,
@@ -120,9 +120,9 @@ const HELP = `<p>你是晴邮局最后一班船的送信人。穿过三片云海
 
 /* ---------- 操作表 ---------- */
 
-const begin = seed => {
+const begin = (seed, char) => {
   const s = String(seed || '').trim() || String(Math.floor(Math.random() * 90000000) + 10000000);
-  app.run = newRun({ seed: s, runId: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}` });
+  app.run = newRun({ seed: s, char, runId: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}` });
   app.meta = { ms: 0 };
   clock = Date.now();
   app.screen = 'run';
@@ -130,18 +130,19 @@ const begin = seed => {
   persist();
   render();
 };
-const startNew = seed => {
+const startNew = (seed, char) => {
   const saved = store.load();
   if (saved?.run && !saved.run.result || saved?.error) {
-    confirmSheet('放下现在的航程？', saved.error ? '旧存档无法读取。重新出发会把它覆盖。' : `已经走到第 ${saved.run.act} 幕${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}。重新出发会覆盖这份进度。`, '重新出发', () => { closeSheet(); begin(seed); });
-  } else begin(seed);
+    confirmSheet('放下现在的航程？', saved.error ? '旧存档无法读取。重新出发会把它覆盖。' : `${CHARACTERS[saved.run.char].name}已经走到第 ${saved.run.act} 幕${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}。重新出发会覆盖这份进度。`, '重新出发', () => { closeSheet(); begin(seed, char); });
+  } else begin(seed, char);
 };
 
 const DO = {
   title() { app.screen = 'title'; render(); },
   select() { app.seedDraft = ''; app.screen = 'select'; render(); },
-  begin() { startNew($('#seed').value); },
-  retry() { startNew(app.run.seed); },
+  begin() { startNew($('#seed').value, app.char); },
+  pickChar(d) { app.seedDraft = $('#seed').value; app.char = d.char; const y = $('.body', root).scrollTop; render(); $('.body', root).scrollTop = y; $(`[data-char="${d.char}"]`, root).focus({ preventScroll: true }); },
+  retry() { startNew(app.run.seed, app.run.char); },
   continue() {
     const s = store.load();
     if (!s?.run) { toast('没有可以继续的航程'); render(); return; }
@@ -149,7 +150,7 @@ const DO = {
   },
   help() { openSheet('航海小抄', HELP); },
   menu() {
-    openSheet('菜单', `<div class="menu">${btn('航海小抄', 'help')}<button class="btn" data-do="calm" aria-pressed="${app.prefs.calm}">减少动态效果：${app.prefs.calm ? '开' : '关'}</button>${btn('回到标题（自动保存）', 'toTitle')}${btn('结束这次航程', 'abandonAsk', { cls: 'danger' })}</div><p class="dimtext">种子：${esc(app.run.seed)}　存档版本 ${SAVE_VERSION}</p>`, '', 'small');
+    openSheet('菜单', `<div class="menu">${btn('航海小抄', 'help')}<button class="btn" data-do="calm" aria-pressed="${app.prefs.calm}">减少动态效果：${app.prefs.calm ? '开' : '关'}</button>${btn('回到标题（自动保存）', 'toTitle')}${btn('结束这次航程', 'abandonAsk', { cls: 'danger' })}</div><p class="dimtext">送信人：${CHARACTERS[app.run.char].name}　种子：${esc(app.run.seed)}　存档版本 ${SAVE_VERSION}</p>`, '', 'small');
   },
   calm() { app.prefs.calm = !app.prefs.calm; store.savePrefs(app.prefs); document.body.classList.toggle('calm', app.calm); DO.menu(); },
   toTitle() { combat.skip(); closeSheet(); DO.title(); },
@@ -157,7 +158,7 @@ const DO = {
   close: closeSheet,
   sheetConfirm() { const p = sheetPick; if (!p || (p.mode && p.uids.length < p.min)) return; p.fn(p.mode ? p.uids[0] : undefined, p.uids); },
   viewDeck() { deckSheet(`牌组 ${app.run.deck.length} 张`, app.run.deck); },
-  viewStarter() { deckSheet('起始牌组', CHARACTERS.lan.deck.map((id, i) => ({ uid: i, id, up: false }))); },
+  viewStarter() { deckSheet('起始牌组', CHARACTERS[app.char].deck.map((id, i) => ({ uid: i, id, up: false }))); },
   viewMap() { openSheet('航线', `<div class="scroller">${S.mapPanel(app.run, null, true)}</div>`, '', 'large mapsheet'); $('.node.here', sheet)?.scrollIntoView({ block: 'center' }); },
   relics(d) {
     openSheet(`遗物 ${app.run.relics.length} 件`, app.run.relics.map(r => relicRow(r.id, app.run.combat, r)).join(''));
@@ -167,15 +168,15 @@ const DO = {
   term(d) { openSheet(d.term, `<p>${GLOSSARY[d.term]}</p>`, '', 'small'); },
   powers() { deckSheet('生效中的能力', app.run.combat.powers.map(p => ({ ...p }))); },
   pile(d) {
-    const c = app.run.combat;
+    const c = combat.view;
     deckSheet({ draw: '抽牌堆', discard: '弃牌堆', exhaust: '消耗牌堆' }[d.pile] + ` ${c[d.pile].length} 张`, c[d.pile], d.pile === 'draw' ? '按名称排列，不代表抽牌顺序。' : '');
   },
   log() { openSheet('战斗记录', `<ol class="log">${(app.run.combat?.log || app.run.lastLog).slice(-60).reverse().map(l => `<li><i>${l.turn}</i>${esc(l.text)}</li>`).join('')}</ol>`); },
   cardInfo(d) {
-    const card = d.id ? { id: d.id, up: !!d.up } : app.run.combat.hand.find(k => k.uid === combat.sel?.uid);
+    const card = d.id ? { id: d.id, up: !!d.up } : combat.hand.find(k => k.uid === combat.sel?.uid);
     if (!card) return;
     const base = { id: card.id, up: false }, up = { id: card.id, up: true }, temp = CARDS[card.id].rarity === 'temp';
-    openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${glossary(keywordsOf(card))}`);
+    openSheet(cardName(card), temp ? `<div class="cards pair">${cardHtml(base)}</div><p>临时牌，不能升级，也不能寄出。回合结束时没打出就会消耗。</p>${glossary(keywordsOf(card))}` : `<div class="cards pair"><figure>${cardHtml(base)}<figcaption>原版</figcaption></figure><figure>${cardHtml(up)}<figcaption>升级后</figcaption></figure></div>${glossary(keywordsOf(card))}`);
   },
   foe(d) {
     if (combat.sel && combat.selNeedsTarget()) { DO.target(d); return; }
@@ -193,13 +194,15 @@ const DO = {
   confirm() { combat.confirm(); },
   cancel() { combat.select(null); },
   mail() {
+    if (app.run.combat.pending) { toast('先选好要弃的牌'); return; }
     if (app.run.combat.envelope) { DO.term({ term: '寄信' }); return; }
     if (!combat.sel?.uid) { toast('先选一张手牌，再寄出'); return; }
     dispatch({ type: 'mail', uid: combat.sel.uid });
   },
-  endTurn() { if (performance.now() >= combat.guard) dispatch({ type: 'endTurn' }); },
+  endTurn() { if (app.run.combat.pending) toast('先选好要弃的牌'); else if (performance.now() >= combat.guard) dispatch({ type: 'endTurn' }); },
   potion(d) {
     const slot = Number(d.slot), id = app.run.potions[slot];
+    if (app.run.combat?.pending) { toast('先选好要弃的牌'); return; }
     if (app.run.combat) { combat.select(combat.sel?.slot === slot ? null : { slot }); return; }
     openSheet('药水', `${potionRow(id)}<p class="dimtext">药水只能在战斗中使用。</p>`, btn('丢弃这瓶', 'dropPotion', { cls: 'danger', data: `data-slot="${slot}"` }), 'small');
   },

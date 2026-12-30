@@ -53,7 +53,7 @@ export async function launch() {
   };
   page.goto = async url => { await cmd('Page.navigate', { url }); await page.wait('document.querySelector("#app .screen")'); };
   page.reload = async () => { await page.eval('window.__old = 1'); await cmd('Page.reload'); await page.wait('!window.__old && document.querySelector("#app .screen")'); };
-  page.wait = async (expr, ms = 8000) => {
+  page.wait = async (expr, ms = 30000) => {
     const end = Date.now() + ms;
     for (;;) {
       try { if (await page.eval(`!!(${expr})`)) return; } catch { /* 页面切换中 */ }

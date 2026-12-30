@@ -4,6 +4,7 @@ const box = (body, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 48 48" aria
 
 const RELIC = {
   weathervane: '<path d="M24 44V20" stroke-width="4"/><path d="M14 44h20"/><path d="M6 20c8-10 20-12 30-6l6-4-2 12c-8 6-20 6-26 2z" fill="url(#furpink)"/><path d="M6 20c4-1 6 0 8 4" /><circle cx="33" cy="16" r="1.500" fill="#182947"/>',
+  earpot: '<path d="M11 24h26l-4 18c-2 3-16 3-18 0z" fill="url(#paper)"/><path d="M9 20h30v6H9z" fill="url(#mint)"/><path d="M10 28c-9-2-9 10 3 9M38 28c9-2 9 10-3 9" stroke-width="3"/><path d="M24 20v-8"/><path d="M24 14C14 14 11 8 12 3c8 0 12 4 12 11zM24 12c0-7 5-10 13-9 0 6-5 10-13 9z" fill="url(#leaf)"/><path d="M20 33l4 4 4-4" stroke="#d95051"/>',
   moorclasp: '<circle cx="24" cy="24" r="16" stroke="url(#ember)" stroke-width="8"/><circle cx="24" cy="24" r="20.500"/><circle cx="24" cy="24" r="11.500"/><path d="M30 6l12 8-6 6-10-8z" fill="url(#brass)"/>',
   gullledger: '<path d="M8 8h28l4 4v30H8z" fill="url(#azure)"/><path d="M14 8v34"/><path d="M19 28c8-14 14-14 18-14-2 8-8 14-18 16z" fill="url(#paper)"/><path d="M19 34h14"/>',
   bathpaper: '<path d="M8 22h32v14c-4 6-28 6-32 0z" fill="url(#azure)"/><path d="M12 24l12 8 12-8V12H12z" fill="url(#paper)"/><path d="M17 17h14M17 22h9"/><path d="M14 8c-3-3 3-4 0-7M34 8c-3-3 3-4 0-7" stroke="#5aa5e4"/>',
@@ -50,6 +51,7 @@ const UI = {
   buff: '<path d="M24 6l14 16h-8v18H18V22h-8z" fill="url(#leaf)"/>',
   debuff: '<path d="M24 42L10 26h8V8h12v18h8z" fill="url(#lilac)"/>',
   color: '<path d="M6 34C10 14 26 6 42 8c-2 18-14 32-34 34z" fill="url(#rainbow)"/><path d="M6 42L30 18" stroke="#fff"/>',
+  buds: '<path d="M24 4v7"/><path d="M24 42C8 38 8 20 24 11 40 20 40 38 24 42z" fill="url(#sun)"/><path d="M12 20c7 2 11-3 12-9 1 6 5 11 12 9" fill="url(#leaf)"/><path d="M24 24v12" stroke="#e8952f"/>',
   letter: '<path d="M4 12h40v26H4z" fill="url(#paper)"/><path d="M4 12l20 16 20-16"/><circle cx="24" cy="29" r="5" fill="url(#coral)"/>',
   deck: '<path d="M8 10l20-4 6 30-20 4z" fill="url(#azure)"/><path d="M16 10h22v32H16z" fill="url(#paper)"/><path d="M22 18h10M22 24h10M22 30h6"/>',
   menu: '<path d="M8 14h32M8 24h32M8 34h32" stroke-width="4"/>',

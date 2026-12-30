@@ -1,5 +1,5 @@
 // 战斗规则。无 DOM、无动画。调用方负责传入可以放心改动的状态副本。
-import { CARDS, CHARACTERS, val, valsOf } from '../data/cards.js';
+import { BLOOM, CARDS, CHARACTERS, val, valsOf } from '../data/cards.js';
 import { RELICS } from '../data/relics.js';
 import { POTIONS } from '../data/potions.js';
 import { ENEMIES, moveOf, movesOf, phaseLine } from '../data/enemies.js';
@@ -13,6 +13,10 @@ export const gustLoss = turn => (turn >= PLAYER_GUST_TURN ? 2 * (turn - PLAYER_G
 
 /** 不合规则的输入，状态不会改变。 */
 export class RuleError extends Error {}
+/** 牌面要求看过抽牌再选。调用方据此保留操作前状态，等玩家选完后整步重算。 */
+export class ChoiceNeeded extends Error {
+  constructor(cards, energy) { super('需要选牌'); this.cards = cards; this.energy = energy; }
+}
 /** 触发链超限，本次动作整体回滚。 */
 export class LimitError extends Error {}
 
@@ -31,9 +35,12 @@ export const drawQuota = (run, turn) => Math.max(0, 5 + relicMods(run).reduce((s
 const baseEnergy = run => 3 + relicMods(run).reduce((s, m) => s + (m.energy || 0), 0);
 
 export class Battle {
-  constructor(run, { preview = false, ev = [] } = {}) {
+  constructor(run, { preview = false, ev = [], pick = null } = {}) {
     this.run = run;
     this.preview = preview;
+    this.pick = pick; // 强制续选时玩家选中的牌
+    this.foeTurn = false;
+    this.toDiscard = 0; // 预览中待选的弃牌数
     this.ev = ev;
     this.queue = [];
     this.body = false;
@@ -48,6 +55,7 @@ export class Battle {
   get over() { return !!this.run.combat.result; }
   get living() { return this.c.enemies.filter(e => e.hp > 0); }
   get colorCap() { return CHARACTERS[this.run.char].colorCap; }
+  get budCap() { return CHARACTERS[this.run.char].budCap; }
 
   /* ---------- 开战 ---------- */
 
@@ -55,13 +63,13 @@ export class Battle {
     run.combat = {
       kind, turn: 0, phase: 'player', result: null,
       player: { block: 0, str: 0, dex: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0 },
-      energy: 0, color: 0,
+      energy: 0, color: 0, buds: 0, pending: null,
       hand: [], draw: [], discard: [], exhaust: [], limbo: [], powers: [], envelope: null,
       enemies: enemyIds.map(id => ({
         uid: run.nextUid++, id, hp: ENEMIES[id].hp, maxHp: ENEMIES[id].hp,
         block: 0, str: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0, move: 0, phase: 0, pending: false,
       })),
-      t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0, letters: 0 },
+      t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0, letters: 0, blooms: 0 },
       next: { energy: 0, draw: 0 }, log: [],
     };
     const x = new Battle(run, { ev });
@@ -77,7 +85,7 @@ export class Battle {
     const { c, p, run } = this;
     c.turn++;
     p.block = 0;
-    c.t = { plays: 0, attacks: 0, spent: 0, spends: 0, mailed: false, received: 0, dealt: 0, gained: 0 };
+    c.t = { plays: 0, attacks: 0, spent: 0, spends: 0, mailed: false, received: 0, dealt: 0, gained: 0, poisons: 0, blooms: 0 };
     for (const w of c.powers) w.turnUses = 0;
     this.push({ t: 'turn', turn: c.turn });
     this.log(`第 ${c.turn} 回合开始`);
@@ -136,7 +144,7 @@ export class Battle {
       need(target, '请先选择一个敌人');
     }
     const listeners = this.listeners();
-    const ctx = { letter: !!card.letter, card, up: card.up, target, before: { color: c.color } };
+    const ctx = { letter: !!card.letter, card, up: card.up, target, before: { color: c.color, poison: target?.poison || 0 } };
     c.hand.splice(i, 1);
     clean(card);
     c.limbo.push(card);
@@ -220,6 +228,8 @@ export class Battle {
     this.push({ t: 'endTurn' });
     this.emit('turnEnd');
     if (this.over) return;
+    if (c.buds >= BLOOM.cost) this.bloom(true);
+    if (this.over) return;
     for (const zone of ['hand', 'draw', 'discard']) {
       const temp = c[zone].filter(k => k.id && CARDS[k.id].rarity === 'temp');
       c[zone] = c[zone].filter(k => !temp.includes(k));
@@ -230,13 +240,14 @@ export class Battle {
     c.discard.push(...c.hand.filter(k => k.id));
     c.hand = [];
     c.energy = 0;
-    this.log(`本回合小结：造成 ${c.t.dealt} 伤害，得 ${c.t.gained} 格挡，花 ${c.t.spent} 风彩（${c.t.spends} 次）`);
+    this.log(`本回合小结：造成 ${c.t.dealt} 伤害，得 ${c.t.gained} 格挡，${this.budCap ? `开花 ${c.t.blooms} 次` : `花 ${c.t.spent} 风彩（${c.t.spends} 次）`}`);
     if (p.weak > 0) p.weak--;
     for (const e of this.living) decayVuln(e);
   }
 
   enemyRound() {
     const { c, p } = this;
+    this.foeTurn = true;
     for (const e of [...this.living]) {
       if (this.over) return;
       if (e.hp <= 0) continue;
@@ -266,6 +277,7 @@ export class Battle {
         this.log(`${def.name}变招：${def.phase.title}`);
       } else e.move = (e.move + 1) % movesOf(e).length;
     }
+    this.foeTurn = false;
     decayVuln(p);
   }
 
@@ -307,7 +319,8 @@ export class Battle {
           for (let i = 0; i < (val(e.times, ctx.up) || 1); i++) {
             const targets = e.all ? this.living : ctx.target.hp > 0 ? [ctx.target] : [];
             if (this.over || !targets.length) break;
-            this.attack(targets, n + this.spentBonus(e));
+            this.attack(targets, n + this.baseBonus(e));
+            if (e.after && ctx.target.hp > 0) this.exec(e.after, ctx);
           }
           break;
         case 'spendHit': {
@@ -316,7 +329,23 @@ export class Battle {
           if (ctx.target.hp > 0) this.attack([ctx.target], n + amount * val(e.per, ctx.up));
           break;
         }
-        case 'block': this.block(n + this.spentBonus(e), true); break;
+        case 'budHit': {
+          const amount = Math.min(this.c.buds, e.upTo);
+          if (amount) this.spendBud(amount);
+          this.attack([ctx.target], n + amount * val(e.per, ctx.up));
+          break;
+        }
+        case 'block': this.block(n + this.baseBonus(e), true); break;
+        case 'bud': if (n) this.gainBud(n); break;
+        case 'fillBud': this.gainBud(this.budCap - this.c.buds); break;
+        case 'bloom': this.bloom(); break;
+        case 'spread': {
+          // 击倒原目标也能传播，用的是打出前的层数。
+          const share = Math.min(val(e.cap, ctx.up), Math.floor(ctx.before.poison / 2));
+          this.poisonByCard(share ? this.living.filter(t => t !== ctx.target) : [], share);
+          break;
+        }
+        case 'discard': this.chooseDiscard(); break;
         case 'nextEnergy': this.promise('energy', n, `下回合多 ${n} 能量`); break;
         case 'nextDraw': this.promise('draw', n, `下回合多抽 ${n} 张`); break;
         case 'color': this.gainColor(n); break;
@@ -325,7 +354,8 @@ export class Battle {
         case 'energy': this.gainEnergy(n); break;
         case 'str': this.gainStr(n); break;
         case 'dex': this.gainDex(n); break;
-        case 'weak': case 'vuln': case 'poison':
+        case 'poison': this.poisonByCard(e.all ? this.living : [ctx.target], n); break;
+        case 'weak': case 'vuln':
           for (const t of e.all ? this.living : [ctx.target]) if (t.hp > 0) this.addStatus(t, e.op, n);
           break;
         case 'make': this.make(e.card, n); break;
@@ -333,16 +363,18 @@ export class Battle {
           const extra = e.each || e.then;
           // 后续全是对原目标的攻击而目标已倒下时，不白白花掉资源。
           if (ctx.target && ctx.target.hp <= 0 && extra.every(q => q.op === 'hit' && !q.all)) break;
-          const amount = e.n !== undefined ? (this.c.color >= n ? n : 0) : Math.min(this.c.color, val(e.upTo, ctx.up));
+          const have = this.c[e.res || 'color'];
+          const amount = e.n !== undefined ? (have >= n ? n : 0) : Math.min(have, val(e.upTo, ctx.up));
           if (!amount) break;
-          this.spendColor(amount);
+          if (e.res === 'buds') this.spendBud(amount); else this.spendColor(amount);
           if (e.each) for (let i = 0; i < amount; i++) this.exec(e.each, ctx);
           else this.exec(e.then, ctx);
           break;
         }
         case 'if':
-          if (!condition(this.c, e, ctx.card, ctx.letter, ctx.before.color)) break;
+          if (!condition(this.c, e, ctx.card, { letter: ctx.letter, color: ctx.before.color, target: ctx.target })) break;
           if (e.once) ctx.card.once = true;
+          if (e.turnKey) this.c.t[e.turnKey] = true;
           this.exec(e.then, ctx);
           break;
         default: throw new Error(`未知效果 ${e.op}`);
@@ -350,8 +382,36 @@ export class Battle {
     }
   }
 
-  /** “本回合每已花 1 风彩”带来的基数加值。 */
-  spentBonus(e) { return (e.perSpent || 0) * this.c.t.spent; }
+  baseBonus(e) { return baseBonus(this.c, e); }
+
+  /** 用牌施加中毒。一条效果算一次事件，不论命中几个目标。 */
+  poisonByCard(targets, n) {
+    const hit = targets.filter(t => t.hp > 0);
+    if (!hit.length) return;
+    for (const t of hit) this.addStatus(t, 'poison', n);
+    this.c.t.poisons++;
+    this.emit('cardPoison', { nth: this.c.t.poisons });
+  }
+
+  /** 看过抽牌结果后选弃 1 张。预览只记待选，正式执行时没有选择就交回调用方。 */
+  chooseDiscard() {
+    const { c } = this;
+    if (!c.hand.length) return;
+    if (this.preview) {
+      const i = c.hand.findIndex(k => !k.id);
+      c.hand.splice(i < 0 ? 0 : i, 1);
+      this.toDiscard++;
+      return;
+    }
+    if (this.pick === null) throw new ChoiceNeeded(c.hand.map(k => ({ ...k })), c.energy);
+    const i = c.hand.findIndex(k => k.uid === this.pick);
+    need(i >= 0, '这张牌不在可选范围里');
+    const [card] = c.hand.splice(i, 1);
+    clean(card);
+    c.discard.push(card);
+    this.push({ t: 'discard', uid: card.uid });
+    this.log(`弃掉“${this.nameOf(card)}”`);
+  }
 
   promise(key, n, text) {
     this.tick();
@@ -382,7 +442,7 @@ export class Battle {
     e.block -= absorbed;
     const lost = Math.min(e.hp, dmg - absorbed);
     e.hp -= lost;
-    if (this.c.phase === 'player') this.c.t.dealt += lost;
+    if (!this.foeTurn) this.c.t.dealt += lost;
     if (ENEMIES[e.id].phase && !e.phase && !e.pending && e.hp > 0 && e.hp <= phaseLine(e)) {
       e.pending = true;
       this.push({ t: 'cross', who: e.uid });
@@ -390,6 +450,16 @@ export class Battle {
     }
     this.push({ t: 'hurt', who: e.uid, dmg, absorbed, lost, hp: e.hp, block: e.block, direct });
     return lost;
+  }
+
+  /** 全体直伤同批记账，再一起处理退场。 */
+  directAll(n, label) {
+    this.tick();
+    for (const e of this.living) {
+      this.log(`${label}使${ENEMIES[e.id].name}失去 ${n} 生命`);
+      this.hurt(e, n, { direct: true });
+    }
+    this.checkDeaths();
   }
 
   directDamage(e, n, label) {
@@ -469,6 +539,37 @@ export class Battle {
     this.push({ t: 'color', n: -n, color: c.color });
     this.log(`花 ${n} 风彩`);
     this.emit('spent', { amount: n, nth: c.t.spends });
+  }
+
+  gainBud(n) {
+    this.tick();
+    const got = Math.min(n, this.budCap - this.c.buds);
+    if (got <= 0) return;
+    this.c.buds += got;
+    this.push({ t: 'bud', n: got, buds: this.c.buds });
+    this.log(`得 ${got} 芽灯`);
+  }
+
+  spendBud(n) {
+    this.tick();
+    this.c.buds -= n;
+    this.push({ t: 'bud', n: -n, buds: this.c.buds });
+    this.log(`花 ${n} 芽灯`);
+  }
+
+  /** 开花是角色效果：格挡不吃敏捷，中毒不算用牌施加。芽灯不足时跳过。 */
+  bloom(auto = false) {
+    const { c } = this;
+    if (c.buds < BLOOM.cost) { this.log('芽灯不足 3，没有开花'); return; }
+    this.spendBud(BLOOM.cost);
+    c.n.blooms++;
+    c.t.blooms++;
+    this.push({ t: 'bloom', auto });
+    this.log(auto ? '回合结束，自动开花' : '立即开花');
+    this.block(BLOOM.block);
+    const target = this.living.reduce((a, b) => (!a || b.poison > a.poison ? b : a), null);
+    if (target) this.addStatus(target, 'poison', BLOOM.poison);
+    this.emit('bloom', { nth: c.n.blooms, auto });
   }
 
   gainEnergy(n) {
@@ -599,13 +700,23 @@ function decayVuln(who) {
   else if (who.vuln > 0) who.vuln--;
 }
 
-/** 附加效果的条件，执行与牌面提示共用。color 为打出前的风彩。 */
-export function condition(c, e, card, letter = !!card.letter, color = c.color) {
+/** 牌面写明的基数加值：本回合已花风彩、本场开花次数、敌方中毒总和。 */
+export function baseBonus(c, e) {
+  return (e.perSpent || 0) * c.t.spent
+    + (e.perBloom ? Math.min(e.perBloom, c.n.blooms) : 0)
+    + (e.perPoison ? Math.min(e.perPoison, c.enemies.reduce((s, k) => s + (k.hp > 0 ? k.poison : 0), 0)) : 0);
+}
+
+/** 附加效果的条件，执行与牌面提示共用。color 为打出前的风彩，牌面未指定目标时看场上任一敌人。 */
+export function condition(c, e, card, { letter = !!card.letter, color = c.color, target = null } = {}) {
   if (e.once && card.once) return false;
+  if (e.turnKey && c.t[e.turnKey]) return false;
   switch (e.cond) {
     case 'mailed': return c.t.mailed;
+    case 'received': return c.t.received > 0;
     case 'letter': return letter;
     case 'color4': return color >= 4;
+    case 'poisoned': return target ? target.poison > 0 : c.enemies.some(k => k.hp > 0 && k.poison > 0);
     default: throw new Error(`未知条件 ${e.cond}`);
   }
 }
@@ -621,7 +732,7 @@ export function chargedHit(run, e) {
 
 export function needsTarget(def) {
   const single = fx => fx.some(e =>
-    (['hit', 'spendHit', 'weak', 'vuln', 'poison'].includes(e.op) && !e.all) || (e.then && single(e.then)) || (e.each && single(e.each)));
+    (['hit', 'spendHit', 'budHit', 'weak', 'vuln', 'poison'].includes(e.op) && !e.all) || (e.then && single(e.then)) || (e.each && single(e.each)));
   return single(def.fx);
 }
 
@@ -672,6 +783,7 @@ function finishForecast(x, hpBefore) {
   const from = x.ev.length;
   const start = Object.fromEntries(x.living.map(e => [e.uid, e.move]));
   if (!x.over) x.closeTurn();
+  const braced = run.hp; // 回合末可能先回血，与敌方造成的失血分开报告。
   if (!x.over) x.enemyRound();
   const foes = {};
   for (const uid of Object.keys(start)) foes[uid] = { hits: [], through: 0, dies: false };
@@ -682,7 +794,7 @@ function finishForecast(x, hpBefore) {
   // 下回合开始先结逆风，再结中毒，都绕过格挡，因此与敌方攻击分开列出。
   const later = c.result ? { gust: 0, poison: 0 } : { gust: gustLoss(c.turn + 1), poison: c.player.poison };
   const dead = c.result === 'lose' || (!c.result && run.hp <= later.gust + later.poison);
-  return { loss: hpBefore - run.hp, later, dead, win: c.result === 'win', foes };
+  return { loss: braced - run.hp, healed: braced - hpBefore, later, dead, win: c.result === 'win', foes };
 }
 
 /** 推演打出一张牌（或寄出、用药）后的可见变化。 */
@@ -700,15 +812,16 @@ export function previewAction(run, action) {
   const c = copy.combat;
   const out = {
     run: copy, unknown: x.unknown, win: c.result === 'win',
-    energy: c.energy, color: c.color, block: c.player.block, heal: copy.hp - run.hp,
+    energy: c.energy, color: c.color, buds: c.buds, discard: x.toDiscard, blooms: c.n.blooms - run.combat.n.blooms, block: c.player.block, heal: copy.hp - run.hp,
     str: c.player.str - run.combat.player.str, dex: c.player.dex - run.combat.player.dex,
     next: { energy: c.next.energy - run.combat.next.energy, draw: c.next.draw - run.combat.next.draw },
-    made: [...c.hand, ...c.discard].filter(k => k.id && CARDS[k.id].rarity === 'temp' && k.uid >= run.nextUid).length,
+    made: Object.entries([...c.hand, ...c.discard].filter(k => k.id && CARDS[k.id].rarity === 'temp' && k.uid >= run.nextUid)
+      .reduce((m, k) => ({ ...m, [k.id]: (m[k.id] || 0) + 1 }), {})),
     foes: c.enemies.map((e, i) => {
       const old = run.combat.enemies[i];
       return { uid: e.uid, lost: old.hp - e.hp, hp: e.hp, absorbed: old.block - e.block, dead: e.hp <= 0, vuln: e.vuln - old.vuln, weak: e.weak - old.weak, poison: e.poison - old.poison, crossed: e.pending && !old.pending };
     }),
   };
-  out.after = out.win ? { loss: 0, later: { gust: 0, poison: 0 }, dead: false, win: true, foes: {} } : finishForecast(new Battle(previewCopy(copy), { preview: true }), copy.hp);
+  out.after = out.win ? { loss: 0, healed: 0, later: { gust: 0, poison: 0 }, dead: false, win: true, foes: {} } : finishForecast(new Battle(previewCopy(copy), { preview: true }), copy.hp);
   return out;
 }

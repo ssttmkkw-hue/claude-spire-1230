@@ -5,6 +5,7 @@ const rad = (id, a, b, o = 1) => `<radialGradient id="${id}" cx=".38" cy=".32" r
 
 export const DEFS = `<svg class="defs" aria-hidden="true" focusable="false"><defs>
 ${lin3('sky1', '#6fc4ee', '#b9ecea', '#fff3d6')}${lin3('sky2', '#8ec9ee', '#ffdcc7', '#fff1cf')}${lin3('sky3', '#5a62c4', '#a99be8', '#ffd9c2')}
+${lin3('sky4', '#7fcfc4', '#cdefcb', '#fff3cf')}
 ${lin('sea1', '#8fe0dc', '#3fa9c4')}${lin('field2', '#f7b9a4', '#e58f8a')}${lin('mist3', '#c9bdf5', '#8f8bdc')}
 ${lin('cloud', '#ffffff', '#dff1f6')}${lin('cloudwarm', '#fffdf5', '#ffe3cf')}${lin('cloudviolet', '#fdf6ff', '#c8bcf0')}
 ${lin('ink', '#35507d', '#182947')}${lin('paper', '#fffdf6', '#f6e6c4')}${lin('gold', '#ffe19a', '#eda63a')}${lin('coral', '#ff9d8c', '#d95051')}

@@ -9,7 +9,7 @@
 
 ## 本地运行
 
-第 2 轮已完成。岚沐的全部卡牌、随机海图、送信委托、双敌编组和首领变招都能玩到，失败后可以用同一种子重来。禾铃在第 3 轮加入。当前内容与已知限制见 [开发进度](./progress.md)。在仓库根目录使用 Python 3 启动本地静态服务器。
+第 3 轮已完成，正等待第 1 次 Codex 评审。岚沐和禾铃都能从选角玩到结局，全部 72 种永久牌、2 种临时牌、18 件遗物、8 种药水、21 种敌人和 9 个事件都能遇到，失败后可以用同一角色和种子重来。当前内容与已知限制见 [开发进度](./progress.md)。在仓库根目录使用 Python 3 启动本地静态服务器。
 
 ```sh
 python3 -m http.server 3000 --bind 127.0.0.1
@@ -24,8 +24,9 @@ python3 -m http.server 3000 --bind 127.0.0.1
 需要 Node.js 22 或更新版本，无需安装依赖。浏览器回归另需本机有 Chrome，可用环境变量 `CHROME` 指定程序路径。
 
 ```sh
-npm test                                            # 规则、整局流程与存档
-node tests/simulate.mjs --seed 1000 --runs 100      # 代理批量跑局，出现异常或超限时返回非零
+npm test                                            # 规则、内容定义、整局流程、存档与整局重放
+node tests/simulate.mjs --policy all --runs 100     # 两名角色、两种代理批量跑局，出现异常或超限时返回非零
+node tests/simulate.mjs --replay tests/replays/ling-plan-1003-win.json   # 重放一局保存好的记录
 node tests/browser/run.mjs [截图目录]               # 用真实点按走完整局，并检查六种视口
 ```
 
@@ -38,4 +39,4 @@ node tests/browser/run.mjs [截图目录]               # 用真实点按走完�
 |`src/art/`|角色、场景、卡图和图标的矢量绘制|
 |`src/ui/`|页面渲染、输入与动画回放|
 |`src/save.js`|本地存档的写入、回读和校验|
-|`tests/`|规则测试、跑局代理和浏览器回归|
+|`tests/`|规则测试、跑局代理、整局记录（`tests/replays/`）和浏览器回归|

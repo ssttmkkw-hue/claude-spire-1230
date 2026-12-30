@@ -28,7 +28,7 @@ async function audit(name) {
   const bad = await page.eval(`(() => { const out = [], W = innerWidth, H = innerHeight;
     if (document.documentElement.scrollWidth > W || document.documentElement.scrollHeight > H + 1) out.push('整页溢出');
     const box = document.querySelector('dialog[open]') || document.querySelector('#app');
-    for (const el of box.querySelectorAll('.btn, .tool, .slot, .mailbox, .piles button, .foe .fig, .pick, .option, .bars, .intent')) {
+    for (const el of box.querySelectorAll('.btn, .mate, .tool, .slot, .mailbox, .piles button, .foe .fig, .pick, .option, .bars, .intent')) {
       const r = el.getBoundingClientRect(); if (!r.width || getComputedStyle(el).visibility === 'hidden') continue;
       const label = el.className + ' ' + el.textContent.trim().slice(0, 12);
       if (r.left < -1 || r.right > W + 1) out.push('横向出屏 ' + label);
@@ -62,6 +62,7 @@ async function perform(run, a, i) {
       break;
     }
     case 'mail': await click(`.hand .card[data-uid="${a.uid}"]`); await click(i % 2 ? '.strip [data-do="mail"]' : '.mailbox'); break;
+    case 'choose': await click(`.hand .card[data-uid="${a.uid}"]`); await click('.strip [data-do="confirm"]'); break;
     case 'endTurn': await page.sleep(360); await click('.end'); break;
     case 'potion': await click(`.top .slot[data-slot="${a.slot}"]`); await click(POTIONS[run.potions[a.slot]].target ? `.foe[data-who="${a.target}"] .fig` : '.strip [data-do="confirm"]'); break;
     case 'takeCard': case 'takeRelic': case 'buyCard': case 'buyRelic': case 'buyPotion': await click(`[data-do="${a.type}"][data-index="${a.index}"]`); break;
@@ -79,16 +80,17 @@ async function perform(run, a, i) {
   }
 }
 
-async function start(seed) {
+async function start(seed, char = 'lan') {
   await page.goto(site.url);
   await page.eval('localStorage.clear()');
   await page.reload();
   await click('[data-do="select"]');
   await page.eval(`document.querySelector('#seed').value = ${JSON.stringify(seed)}`);
+  if (char !== 'lan') { await click(`[data-char="${char}"]`); await audit(`选角-${char}`); await snap(`select-${char}`); }
   await click('[data-do="begin"]');
   await page.wait('document.querySelector(".mapscreen")');
   const run = await load();
-  assert.deepEqual(run, newRun({ seed, runId: run.runId }), '新局与规则一致');
+  assert.deepEqual(run, newRun({ seed, char, runId: run.runId }), '新局与规则一致');
   return run;
 }
 
@@ -97,8 +99,8 @@ async function drive(run, { label, choose = decide, until = () => false, calmAft
   while (!run.result && !until(run)) {
     const a = choose(run), want = act(run, a);
     assert.ok(want.ok, `${a.type} ${want.error}`);
-    if (run.phase !== 'combat' || run.combat.turn === 2) {
-      const key = `${label}-${run.act}-${run.phase}${run.event?.id ? `-${run.event.id}` : ''}${run.path.at(-1)?.type === 'boss' ? '-boss' : ''}`;
+    if (run.phase !== 'combat' || run.combat.turn === 2 || run.combat.pending) {
+      const key = `${label}-${run.act}-${run.phase}${run.combat?.pending ? '-choice' : ''}${run.event?.id ? `-${run.event.id}` : ''}${run.path.at(-1)?.type === 'boss' ? '-boss' : ''}`;
       if (!seen.has(key)) { seen.add(key); await idle(); await audit(key); await snap(key); }
     }
     await perform(run, a, n);
@@ -124,6 +126,13 @@ try {
   assert.ok(await page.eval('!document.body.textContent.includes("继续航程")'), '终局后不能再继续');
   report.push(`桌面三幕胜局：种子 ${seed}，${win.n} 步，生命 ${win.run.hp}/${win.run.maxHp}`);
 
+  // 禾铃同样从选角开始，打完三幕。
+  const ling = await drive(await start(process.env.LING_SEED || '1003', 'ling'), { label: 'desk-ling', calmAfter: 120 });
+  assert.equal(ling.run.result, 'win');
+  await page.wait('document.querySelector(".over.win")'); await audit('desk-ling-over'); await snap('desk-ling-over');
+  assert.ok(await page.eval('document.querySelector(".sign").textContent.includes("禾铃")'));
+  report.push(`桌面禾铃三幕胜局：种子 ${ling.run.seed}，${ling.n} 步，生命 ${ling.run.hp}/${ling.run.maxHp}`);
+
   // 二、竖屏触屏：只结束回合直到失败，再用同一种子重开并打一场。
   await page.size(390, 844, true);
   let run = await start('5');
@@ -139,6 +148,15 @@ try {
   const phone = await drive(run, { label: 'phone', until: r => r.act > 1 });
   assert.equal(phone.run.act, 2);
   report.push(`竖屏触屏走完第一幕：${phone.n} 步`);
+  // 禾铃在竖屏战败，同种重开仍是禾铃。
+  const wilt = await drive(await start('5', 'ling'), { label: 'phone-ling', choose: r => (r.phase === 'combat' && !r.combat.pending ? { type: 'endTurn' } : decide(r)) });
+  assert.equal(wilt.run.result, 'lose');
+  await page.wait('document.querySelector(".over.lose")'); await audit('phone-ling-over');
+  await click('[data-do="retry"]'); await page.wait('document.querySelector(".mapscreen")');
+  run = await load(); assert.equal(run.char, 'ling'); assert.equal(run.hp, 70); assert.equal(run.seed, '5');
+  const sprout = await drive(run, { label: 'phone-ling', until: r => r.act > 1 });
+  assert.equal(sprout.run.act, 2);
+  report.push(`竖屏禾铃战败后同种重开，再走完第一幕：${sprout.n} 步`);
 
   // 三、连点与刷新。
   run = (await drive(await start('8'), { label: 'x', until: r => r.phase === 'combat' })).run;
@@ -158,7 +176,7 @@ try {
   report.push('连点结束回合、动画中刷新、取消选牌：通过');
 
   // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
-  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 2, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
+  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 3, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
   const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
   run = enter('shop', 1);
   await put(run);
@@ -211,6 +229,39 @@ try {
   await click('[data-do="leaveDelivery"]'); assert.equal((await load()).phase, 'rest');
   await put(deliver('plain', ['1-1-m'])); assert.ok(await page.eval('document.body.textContent.includes("委托没赶上")'));
   report.push('多选升级、交出药水、金笺交付、错过委托，取消均不付费：通过');
+
+  // 温棚换气：看过牌才选弃牌，刷新不变，其他操作一律被拒，选完一次结清。
+  const greenhouse = () => {
+    const r = newRun({ seed: '8', char: 'ling' });
+    Object.assign(r, { phase: 'map', map: templateMap(1), potions: ['honeydew', null], hp: 50 });
+    const b = act(r, { type: 'travel', node: '1-1-m' }).run;
+    b.combat.hand[0] = { ...b.combat.hand[0], id: 'airing', up: true };
+    b.combat.buds = 2;
+    return b;
+  };
+  run = greenhouse();
+  await put(run); await page.sleep(500);
+  await click(`.hand .card[data-uid="${run.combat.hand[0].uid}"]`); await audit('温棚换气选中'); await click('.strip [data-do="confirm"]');
+  let want = act(run, { type: 'play', uid: run.combat.hand[0].uid, target: run.combat.enemies[0].uid }).run;
+  await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${want.rev}`);
+  await page.sleep(500);
+  now = await load();
+  assert.deepEqual(now.combat.pending.hand, want.combat.pending.hand); assert.equal(now.combat.energy, 3, '选完前不扣能量');
+  await audit('续选弃牌'); await snap('phone-choice');
+  await click('.end'); await click('.mailbox'); await click('.top .slot[data-slot="0"]'); await click('.piles [data-pile="draw"]'); await click('dialog [data-do="close"]');
+  assert.ok(await page.eval('document.querySelector(".strip [data-do=confirm]").disabled'), '没选牌不能确认');
+  assert.deepEqual(await load(), now, '续选期间其他操作无效');
+  await page.reload(); await click('[data-do="continue"]'); await page.sleep(500);
+  assert.deepEqual(await load(), now, '刷新后仍是原来的牌');
+  assert.equal(await page.eval('document.querySelectorAll(".hand .card").length'), now.combat.pending.hand.length);
+  const drop = now.combat.pending.hand.at(-1).uid;
+  await click(`.hand .card[data-uid="${drop}"]`); await audit('续选已选'); await snap('phone-choice-picked'); await click('.strip [data-do="confirm"]');
+  want = act(now, { type: 'choose', uid: drop }).run;
+  await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${want.rev}`);
+  assert.deepEqual(await load(), want); assert.equal(want.combat.energy, 2); assert.equal(want.combat.buds, 4);
+  await page.sleep(700); await audit('芽灯将满'); await snap('phone-ripe');
+  assert.ok(await page.eval('document.querySelector(".colors").textContent.includes("回合末开花")'));
+  report.push('强制续选：选前不扣费、刷新不变、其他操作被拒、选后一次结清：通过');
 
   // 三幕双敌与首领变招，从界面打出越线的一击。
   for (const n of [1, 2, 3]) {
@@ -268,6 +319,7 @@ try {
     await start('1000');
     await page.goto(site.url); await audit(`${name}-标题`); await snap(`${name}-title`);
     await click('[data-do="select"]'); await audit(`${name}-选角`); await snap(`${name}-select`);
+    await click('[data-char="ling"]'); await audit(`${name}-选角禾铃`); await snap(`${name}-select-ling`); await click('[data-do="viewStarter"]'); await audit(`${name}-禾铃起始牌组`); await click('dialog [data-do="close"]'); await click('[data-char="lan"]');
     await page.eval(`document.querySelector('#seed').value = '1000'`);
     await click('[data-do="begin"]'); await click('dialog [data-do="sheetConfirm"]');
     await page.wait('document.querySelector(".mapscreen")'); await audit(`${name}-委托`); await snap(`${name}-charter`);
@@ -282,7 +334,7 @@ try {
     Object.assign(c.player, { str: 3, dex: 2, weak: 2, vuln: 1, poison: 3, block: 14 });
     Object.assign(c, { energy: 4, color: 5 });
     run.potions = ['emberwash', 'silverfizz'];
-    await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 2, meta: {}, run }))})`);
+    await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 3, meta: {}, run }))})`);
     await page.reload(); await click('[data-do="continue"]'); await page.sleep(700);
     await audit(`${name}-双敌满手`); await snap(`${name}-crowd`);
     const target = c.hand.find(k => k.id === 'sevenwindow');
@@ -292,8 +344,41 @@ try {
     await page.sleep(900);
     await click('.intent'); await audit(`${name}-敌人详情`); await click('dialog [data-do="close"]');
     await click(await page.eval('getComputedStyle(document.querySelector(".relicbag")).display !== "none"') ? '.relicbag' : '.relic'); await audit(`${name}-遗物`); await click('dialog [data-do="close"]');
+    // 全部 74 张牌的原版与升级版，逐一检查手牌和牌册两种尺寸下牌文、牌名是否放得下。
+    const tight = await page.eval(`(async () => {
+      const { CARDS } = await import('./src/data/cards.js'), { cardHtml } = await import('./src/ui/view.js'), bad = [];
+      const app = document.querySelector('#app'), keep = app.innerHTML;
+      for (const kind of ['hand', 'cards', 'cards mini']) {
+        const box = document.createElement('section'); box.className = kind === 'hand' ? 'combat' : '';
+        box.style.cssText = 'position:fixed;inset:0;overflow:auto;display:block;visibility:hidden';
+        box.innerHTML = '<div class="' + kind + '" style="flex-wrap:wrap;height:auto">' + Object.values(CARDS).flatMap(c => (c.rarity === 'temp' ? [false] : [false, true]).map(up => cardHtml({ id: c.id, up, ...(kind === 'hand' ? { letter: true } : {}) }))).join('') + '</div>';
+        document.body.append(box);
+        for (const el of box.querySelectorAll('.card')) {
+          el.style.transform = 'none';
+          const text = el.querySelector('.ctext'), meta = el.querySelector('.cmeta'), r = document.createRange(); r.selectNodeContents(text);
+          const floor = meta.offsetParent ? meta.getBoundingClientRect().top : el.getBoundingClientRect().bottom - 3, over = r.getBoundingClientRect().bottom - floor, title = el.querySelector('.cname');
+          if (over > 2) bad.push(kind + ' ' + title.textContent + ' 超出 ' + over.toFixed(1));
+          const word = document.createRange(); word.selectNode(title.firstChild); if (word.getBoundingClientRect().right > el.getBoundingClientRect().right - 4) bad.push(kind + ' 牌名过长 ' + title.textContent);
+        }
+        box.remove();
+      }
+      return bad; })()`);
+    assert.deepEqual(tight, [], `${name} 牌面放不下`);
     await click('[data-do="menu"]'); await audit(`${name}-菜单`);
     await click('dialog [data-do="help"]'); await audit(`${name}-小抄`); await click('dialog [data-do="close"]');
+    // 禾铃：选角、双敌满手、芽灯满、能力与多状态同屏。
+    const garden = newRun({ seed: '1000', char: 'ling' });
+    Object.assign(garden, { phase: 'map', map: templateMap(2), act: 2, enc: { queue: [2], last: null, elites: [] }, potions: ['wisteria', 'snowplume'] });
+    const g = act(garden, { type: 'travel', node: '2-1-m' }).run, gc = g.combat;
+    while (gc.hand.length < 10) gc.hand.push({ uid: g.nextUid++, id: ['veinrub', 'petalrise', 'glassroots', 'lampmoth', 'airing'][gc.hand.length % 5], up: gc.hand.length % 2 === 0, src: null });
+    Object.assign(gc, { energy: 4, buds: 6, powers: [{ uid: g.nextUid++, id: 'vinecabin', up: false, turnUses: 0 }] });
+    Object.assign(gc.player, { str: 2, dex: 1, weak: 1, vuln: 2, poison: 4, block: 23 });
+    Object.assign(gc.enemies[0], { poison: 12, weak: 2, vuln: 1 }); Object.assign(gc.enemies[1], { poison: 7, str: 2 });
+    await put(g); await page.sleep(700); await audit(`${name}-禾铃双敌满手`); await snap(`${name}-ling-crowd`);
+    await click(`.hand .card[data-uid="${gc.hand.find(k => k.id === 'veinrub').uid}"]`); await audit(`${name}-禾铃选中`); await snap(`${name}-ling-aim`);
+    await click('.strip [data-do="cancel"]');
+    const vent = gc.hand.find(k => k.id === 'airing'); gc.hand = gc.hand.slice(0, 8).filter(k => k !== vent).concat(vent);
+    await put(act(g, { type: 'play', uid: vent.uid }).run); await page.sleep(700); await audit(`${name}-禾铃续选`); await snap(`${name}-ling-choice`);
     // 首领奖励、商店和长事件。
     const loot = structuredClone(run);
     Object.assign(loot, { phase: 'reward', combat: null, reward: { kind: 'boss', gold: 50, cards: ['clearsign', 'thousandsails', 'starrite'].map(id => ({ id, up: false })), relics: ['tidemast', 'moongovernor', 'dawnport'], potion: null } });
@@ -301,7 +386,7 @@ try {
     await put(enter('shop', 1)); await audit(`${name}-商店`); await snap(`${name}-shop`);
     await put(enter('event', 3, 0, ['returnticket'])); await audit(`${name}-事件`); await snap(`${name}-event`);
   }
-  report.push('六种视口的标题、选角、委托、航线、双敌满手战斗、卡牌与敌人详情、遗物、首领奖励、商店、事件、菜单与小抄：无溢出、无遮挡');
+  report.push('六种视口的标题、双角色选角、全部牌面、禾铃双敌与续选、委托、航线、双敌满手战斗、卡牌与敌人详情、遗物、首领奖励、商店、事件、菜单与小抄：无溢出、无遮挡');
 
   const outside = page.requests.filter(u => !u.startsWith(site.url) && !u.startsWith('data:') && u !== 'about:blank');
   assert.deepEqual(outside, [], '零站外请求');

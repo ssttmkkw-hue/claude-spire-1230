@@ -294,7 +294,7 @@ test('上限：能量 12、风彩 8、格挡 999、每回合 30 张', () => {
   assert.throws(() => p.play('eaves'), RuleError);
 });
 
-// 逐张验证：[原版, 升级版] 期望，局面为 4 风彩、6 能量、敌人 200 血。
+// 逐张验证：[原版, 升级版] 期望，局面为 4 风彩（岚沐）或 4 芽灯（禾铃）、6 能量、敌人 200 血、抽牌堆 5 张。
 const EXPECT = {
   shuttle: { dmg: [7, 10] }, sailknot: { block: [6, 9] }, masttip: { dmg: [5, 8], color: [6, 7] },
   foldreply: { block: [7, 10] }, finchtail: { dmg: [8, 12] }, eaves: { dmg: [3, 5], color: [5, 5], cost: [0, 0] },
@@ -311,15 +311,31 @@ const EXPECT = {
   dawnlower: { block: [18, 24], dex: [2, 2], cost: [2, 2], exhaust: true }, sandfold: { block: [7, 10] },
   bellpaddle: { dmg: [4, 8], cost: [0, 0], exhaust: true }, bridgenote: { cost: [1, 0], hand: [1, 1], nextEnergy: [1, 1], exhaust: true },
   calmsail: { weak: [1, 1], block: [4, 8] }, twoshores: {}, dawnbell: { block: [13, 18], cost: [2, 2], nextEnergy: [1, 1], nextDraw: [2, 2], exhaust: true },
-  starrite: { cost: [2, 1] }, plume: { dmg: [4, 4], color: [5, 5], cost: [0, 0], exhaust: true },
+  starrite: { cost: [2, 1] },
+  dewsling: { dmg: [6, 9] }, reedcape: { block: [6, 9] }, springvial: { dmg: [4, 4], poison: [3, 5] }, naphouse: { block: [5, 8], buds: [6, 6] },
+  fluffrain: { dmg: [4, 6], poison: [1, 2] }, brooksprout: { buds: [5, 5], block: [3, 5], cost: [0, 0] }, mintwax: { poison: [4, 6] },
+  wakestaff: { dmg: [7, 10], buds: [5, 5] }, hedgepath: { block: [5, 8], hand: [1, 1] }, budlantern: { buds: [6, 6], hand: [1, 1], cost: [1, 0] },
+  amberfruit: { dmg: [14, 18], cost: [2, 2] }, nutshell: { block: [13, 17], buds: [5, 5], cost: [2, 2] }, vinetug: { weak: [1, 2], poison: [2, 3] },
+  greenstamp: { dmg: [8, 12] }, lampmoth: { dmg: [3, 5], cost: [0, 0] }, seedpack: { hand: [2, 3], exhaust: true },
+  earlybloom: { buds: [3, 3], block: [6, 6], poison: [2, 2], cost: [1, 0], blooms: [1, 1] }, vinecabin: {}, veinrub: { dmg: [7, 10] }, drizzle: {},
+  moonshears: { dmg: [18, 21], buds: [1, 1] }, mossguest: { block: [8, 12] }, airing: { hand: [2, 2], buds: [4, 6], pick: true },
+  hushspores: { poison: [4, 6], weak: [1, 1], cost: [2, 2] }, streamsow: { dmg: [12, 16], poison: [4, 4], cost: [2, 2] },
+  mistsprout: { buds: [2, 2], cost: [-1, -1], hand: [1, 2], exhaust: true }, summerhall: { cost: [2, 2] },
+  bellfeast: { poison: [9, 12], buds: [1, 1], block: [6, 6], cost: [2, 2], blooms: [1, 1], exhaust: true }, glassroots: { block: [12, 12], cost: [2, 1] },
+  forestmail: {}, petalrise: { dmg: [15, 21], cost: [2, 2] }, rainpick: { buds: [3, 3], block: [6, 6], poison: [2, 2], hand: [2, 2], cost: [1, 0], blooms: [1, 1], exhaust: true },
+  petal: { block: [2, 2], buds: [5, 5], cost: [0, 0], exhaust: true },
+  plume: { dmg: [4, 4], color: [5, 5], cost: [0, 0], exhaust: true },
 };
 for (const def of CARD_LIST) for (const up of def.rarity === 'temp' ? [0] : [0, 1]) {
   test(`${def.name}${up ? '（升级）' : ''}：执行与文案一致`, () => {
     const want = EXPECT[def.id];
-    const s = scene({ hand: [def.id + (up ? '+' : '')], draw: ['shuttle', 'shuttle', 'shuttle'], energy: 6, color: 4, foe: { hp: 200, maxHp: 200 } });
+    const ling = def.pool === 'ling', filler = ling ? 'dewsling' : 'shuttle';
+    const s = scene({ char: ling ? 'ling' : 'lan', hand: [def.id + (up ? '+' : '')], draw: Array(5).fill(filler), energy: 6, [ling ? 'buds' : 'color']: 4, foe: { hp: 200, maxHp: 200 } });
+    if (want.pick) s.x.pick = s.c.draw.at(-1).uid;
     s.play(def.id);
     const get = (k, d) => (want[k] ? want[k][up] : d);
-    eq(200 - s.foe.hp, get('dmg', 0)); eq(s.p.block, get('block', 0)); eq(s.c.color, get('color', 4));
+    eq(200 - s.foe.hp, get('dmg', 0)); eq(s.p.block, get('block', 0)); eq(s.c.color, get('color', ling ? 0 : 4));
+    eq(s.c.buds, get('buds', ling ? 4 : 0)); eq(s.foe.poison, get('poison', 0)); eq(s.c.n.blooms, get('blooms', 0));
     eq(6 - s.c.energy, get('cost', 1)); eq(s.foe.vuln, get('vuln', 0)); eq(s.c.hand.length, get('hand', 0));
     eq(s.foe.weak, get('weak', 0)); eq(s.p.str, get('str', 0)); eq(s.p.dex, get('dex', 0));
     eq(s.c.next.energy, get('nextEnergy', 0)); eq(s.c.next.draw, get('nextDraw', 0));

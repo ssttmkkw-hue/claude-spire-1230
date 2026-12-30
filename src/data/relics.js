@@ -7,6 +7,12 @@ const list = [
       battleStart(x, self) { x.trigger(self); x.gainColor(1); },
       received(x, self, d) { if (d.nth === 1) { x.trigger(self); x.gainColor(2); } },
     } },
+  { id: 'earpot', name: '瓷耳苗盆', rarity: 'start', text: '开战得 1 芽灯。每场首次开花时，回复 3 生命。',
+    state: c => (c.n.blooms ? '本场首次开花已触发' : '首次开花未触发'),
+    on: {
+      battleStart(x, self) { x.trigger(self); x.gainBud(1); },
+      bloom(x, self, d) { if (d.nth === 1) { x.trigger(self); x.heal(3); } },
+    } },
   { id: 'moorclasp', name: '橙光系缆扣', rarity: 'common', text: '每场战斗开始时，得 8 格挡。',
     on: { firstClear(x, self) { x.trigger(self); x.block(8); } } },
   { id: 'gullledger', name: '鸥羽账本', rarity: 'common', text: '普通战斗的金币奖励加 5。' },

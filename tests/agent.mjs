@@ -1,4 +1,5 @@
-// 规划代理：只读玩家可见信息，用界面同款预览逐步搜索出牌顺序。
+// 两个代理都只读玩家可见信息。规划代理用界面同款预览搜索出牌顺序，基线代理只看眼前伤害。
+// 除战斗内出牌外，两者的选路、交易与拿牌规则相同，便于对照。
 import { CARDS } from '../src/data/cards.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { forecast, needsTarget, playBlocked, mailBlocked, previewAction } from '../src/core/combat.js';
@@ -12,6 +13,10 @@ const CARD_VALUE = {
   goldwhistle: 5, skywell: 5, kitedock: 5, eaves: 4, cornerstone: 5, foldreply: 2, masttip: 3, sailknot: 1, shuttle: 0,
   twinkites: 6, dawnmist: 5, skyport: 4, sunsetnet: 6, cloudruler: 6, lowpass: 5, shuttlebox: 5, duskgather: 8, lampship: 7,
   wavecrest: 7, windsleeve: 4, prismpedal: 7, cloudtailor: 5, clearsign: 7, thousandsails: 7, dawnlower: 8, sandfold: 6,
+  dewsling: 0, reedcape: 1, springvial: 3, naphouse: 3, fluffrain: 6, brooksprout: 4, mintwax: 6, wakestaff: 5, hedgepath: 5, budlantern: 6,
+  amberfruit: 7, nutshell: 6, vinetug: 6, greenstamp: 6, lampmoth: 5, seedpack: 4, earlybloom: 6, vinecabin: 7, veinrub: 6, drizzle: 6,
+  moonshears: 7, mossguest: 6, airing: 6, hushspores: 8, streamsow: 7, mistsprout: 4, summerhall: 9, bellfeast: 9, glassroots: 8,
+  forestmail: 7, petalrise: 8, rainpick: 7,
   bellpaddle: 3, bridgenote: 4, calmsail: 5, twoshores: 5, dawnbell: 7, starrite: 7,
 };
 const score = c => CARD_VALUE[c.id] + (c.up ? 1.5 : 0);
@@ -20,12 +25,14 @@ function evaluate(run, f) {
   const c = run.combat;
   if (c.result === 'win') return 10000 + run.hp * 10;
   if (f.dead) return -10000 - f.loss;
-  const foe = c.enemies.reduce((s, e) => s + (e.hp > 0 ? Math.max(0, e.hp - e.poison * 1.5) + 6 - e.vuln * 2.5 - Math.min(e.weak, 3) + Math.min(e.block, 12) * 0.3 : 0), 0);
+  // 毒按往后四个敌方回合能跳出的总量估，岚沐只有药水能上毒，沿用粗估。
+  const venom = p => (run.char === 'ling' ? [0, 1, 2, 3].reduce((s, i) => s + Math.max(0, p - i), 0) * 0.85 : p * 1.5);
+  const foe = c.enemies.reduce((s, e) => s + (e.hp > 0 ? Math.max(0, e.hp - venom(e.poison)) + 6 - e.vuln * 2.5 - Math.min(e.weak, 3) + Math.min(e.block, 12) * 0.3 : 0), 0);
   const low = run.hp < 25 ? 1.8 : 1.25;
-  const powers = c.powers.reduce((s, p) => s + ({ longday: 16, ribbon: 9, skywell: 6, clearsign: 13, starrite: 11, cloudtailor: 7, twoshores: 7 }[p.id] || 0), 0);
+  const powers = c.powers.reduce((s, p) => s + ({ longday: 16, ribbon: 9, skywell: 6, clearsign: 13, starrite: 11, cloudtailor: 7, twoshores: 7, vinecabin: 9, drizzle: 8, summerhall: 18, forestmail: 12 }[p.id] || 0), 0);
   const left = c.hand.filter(k => !k.id).length;
   const later = c.next.energy * 5 + c.next.draw * 3 + c.player.str * 5 + c.player.dex * 4;
-  return later - foe - f.loss * low + c.color * 0.9 + powers + left * 3 + Math.min(c.envelope ? 4 + score(c.envelope) * 0.5 : 0, 9);
+  return later - foe - f.loss * low + c.color * 0.9 + c.buds * 1.6 + powers + left * 3 + Math.min(c.envelope ? 4 + score(c.envelope) * 0.5 : 0, 9);
 }
 
 /** 深度优先搜索；遇到未知抽牌即停，由下一步重新规划。 */
@@ -78,16 +85,41 @@ export function planCombat(run) {
 // 同一份计划在状态未被他人改动时逐步执行，避免每步重算。
 let plan = { seq: [], seed: null, rev: -1 };
 function nextCombatStep(run) {
-  if (!(plan.seed === run.seed && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run), seed: run.seed };
+  const { pending } = run.combat;
+  if (pending) return { type: 'choose', uid: [...pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid };
+  if (!(plan.seed === run.runId + run.seed + run.char && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run), seed: run.runId + run.seed + run.char };
   const [a, ...seq] = plan.seq;
-  plan = { seq, seed: run.seed, rev: run.rev + 1 };
+  plan = { seq, seed: run.runId + run.seed + run.char, rev: run.rev + 1 };
   return a;
+}
+
+/** 续选弃牌时的保留价值。临时牌这回合就能用，来信减过费，都尽量留下。 */
+const keep = c => (CARDS[c.id].rarity === 'temp' ? 3 : score(c)) + (c.letter ? 1 : 0);
+
+/** 基线：按可支付的最高即时伤害出牌，剩余能量换格挡，再打不要钱的牌。只在余能时寄最贵的一张。 */
+function baselineStep(run) {
+  const c = run.combat;
+  if (c.pending) return { type: 'choose', uid: [...c.pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid };
+  const foes = c.enemies.filter(e => e.hp > 0), options = [];
+  for (const card of c.hand) {
+    if (playBlocked(run, card)) continue;
+    for (const target of needsTarget(CARDS[card.id]) ? foes.map(e => e.uid) : [undefined]) {
+      const a = { type: 'play', uid: card.uid, target }, v = previewAction(run, a);
+      if (!v.error) options.push({ a, dmg: v.foes.reduce((s, f) => s + f.lost, 0), block: v.block - c.player.block, win: v.win });
+    }
+  }
+  const top = k => options.filter(o => o[k] > 0).sort((x, y) => y[k] - x[k] || x.a.uid - y.a.uid || (x.a.target || 0) - (y.a.target || 0))[0];
+  const best = options.find(o => o.win) || top('dmg') || top('block') || options[0];
+  if (best) return best.a;
+  const mail = c.hand.filter(k => !mailBlocked(run, k)).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0];
+  return mail ? { type: 'mail', uid: mail.uid } : { type: 'endTurn' };
 }
 
 const worst = (run, mode) => run.deck.filter(c => !pickReason(mode, c, run)).sort((a, b) => score(a) - score(b) || a.uid - b.uid)[0];
 const forgePick = run => run.deck.filter(canUpgrade).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0];
 
-export function decide(run) {
+export const POLICIES = { plan: '规划代理', base: '基线代理' };
+export function decide(run, policy = 'plan') {
   switch (run.phase) {
     case 'map': {
       // 比较每个落脚点后面最好的一条路线。血量足就多打精英，不足就绕开；委托仍可完成时加分。
@@ -99,7 +131,7 @@ export function decide(run) {
     }
     case 'charter': return { type: 'charter', kind: run.act < 3 ? 'gold' : 'plain' };
     case 'delivery': return run.charter.state === 'ready' ? { type: 'deliver', uid: charterTargets(run).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0].uid } : { type: 'leaveDelivery' };
-    case 'combat': return nextCombatStep(run);
+    case 'combat': return policy === 'base' ? baselineStep(run) : nextCombatStep(run);
     case 'reward': {
       const r = run.reward;
       if (r.potion && run.potions.includes(null)) return { type: 'takePotion' };

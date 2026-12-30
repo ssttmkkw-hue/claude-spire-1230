@@ -29,10 +29,12 @@ export function cardFace(card, live = null) {
   const def = CARDS[card.id];
   const base = val(def.cost, card.up);
   const cost = live ? cardCost(card) : base;
+  const text = describe(card.id, card.up, live && live.for ? live.for(card) : live);
+  const size = plainText(text).length; // 长牌文让出一点插画高度
   return `<span class="cost${cost < base ? ' cut' : ''}">${cost}</span>
   <span class="cname">${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}</span>
   <span class="cart">${cardArt(card.id)}</span>
-  <span class="ctext">${textHtml(describe(card.id, card.up, live && live.for ? live.for(card) : live))}</span>
+  <span class="ctext${size > 31 ? ' long longer' : size > 26 ? ' long' : ''}">${textHtml(text)}</span>
   <span class="cmeta"><em>${TYPE[def.type]}</em><em>${RARITY[def.rarity]}${['basic', 'temp'].includes(def.rarity) ? '' : ` ${STARS[def.rarity]}`}</em></span>
   ${card.letter ? `<span class="stamp">来信${card.discount ? '·减 1 费' : ''}</span>` : ''}`;
 }

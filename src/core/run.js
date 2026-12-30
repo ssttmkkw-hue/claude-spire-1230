@@ -5,11 +5,11 @@ import { POTIONS, POTION_LIST } from '../data/potions.js';
 import { ENEMY_LIST, ENEMIES, GROUPS } from '../data/enemies.js';
 import { CHARTERS, CHARTER_FLOOR } from '../data/acts.js';
 import { EVENTS, EVENT_LIST } from '../data/events.js';
-import { Battle, RuleError, LimitError, need } from './combat.js';
+import { Battle, ChoiceNeeded, RuleError, LimitError, need, needsTarget } from './combat.js';
 import { buildMap, nodeById, reachable, routesFrom } from './map.js';
 import { between, choose, createStreams, roll, sample, shuffle, weighted } from './rng.js';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const CARD_PRICE = { common: 42, fine: 68, rare: 105 };
 export const RELIC_PRICE = { common: 118, rare: 162 };
 export const POTION_PRICE = 38;
@@ -17,6 +17,7 @@ export const MIN_DECK = 5;
 export const removePrice = run => 55 + 20 * run.removals;
 
 export function newRun({ seed, char = 'lan', runId = 'run' }) {
+  need(Object.hasOwn(CHARACTERS, char), '没有这名送信人');
   const who = CHARACTERS[char];
   const run = {
     v: SAVE_VERSION, runId, seed: String(seed), char, diff: 'fair', rev: 0, nextUid: 1,
@@ -51,8 +52,18 @@ export function act(run, action) {
     const fn = HANDLERS[action.type];
     need(fn, '不认识的操作');
     need(!next.result, '这一程已经结束');
+    need(!next.combat?.pending || ['choose', 'abandon'].includes(action.type), '先选好要弃的牌');
     fn(next, action, ev);
   } catch (e) {
+    if (e instanceof ChoiceNeeded) {
+      // 牌已抽给玩家看，但能量、牌堆和随机游标都还停在操作前。选完后用同一起点整步重算。
+      const held = structuredClone(run), card = held.combat.hand.find(k => k.uid === action.uid);
+      const target = needsTarget(CARDS[card.id]) ? action.target : null;
+      held.combat.pending = { action: { type: 'play', uid: action.uid, target }, hand: e.cards, energy: e.energy };
+      held.combat.phase = 'choice';
+      held.rev++;
+      return { ok: true, run: held, ev: [] };
+    }
     if (e instanceof RuleError || e instanceof LimitError) return { ok: false, run, ev: [], error: e.message, limit: e instanceof LimitError };
     throw e;
   }
@@ -397,6 +408,16 @@ const HANDLERS = {
     enterNode(run, nodeById(run.map, a.node), ev);
   },
   play(run, a, ev) { battle(run, ev).play(a.uid, a.target); settleBattle(run); },
+  /** 完成强制续选。此前那次出牌在这里一次结清。 */
+  choose(run, a, ev) {
+    const c = run.combat, held = c?.pending;
+    need(held, '现在不需要选牌');
+    need(held.hand.some(k => k.uid === a.uid), '这张牌不在可选范围里');
+    c.pending = null;
+    c.phase = 'player';
+    new Battle(run, { ev, pick: a.uid }).play(held.action.uid, held.action.target);
+    settleBattle(run);
+  },
   mail(run, a, ev) { battle(run, ev).mail(a.uid); settleBattle(run); },
   endTurn(run, a, ev) { battle(run, ev).endTurn(); settleBattle(run); },
   potion(run, a, ev) { battle(run, ev).potion(a.slot, a.target); settleBattle(run); },

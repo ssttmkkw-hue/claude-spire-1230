@@ -1,11 +1,7 @@
 // 卡图。每张有独立主体与构图，画布 160×100。
 import { INK } from './defs.js';
-
-const sky = c => `<rect width="160" height="100" fill="url(#${c})"/>`;
-const g = body => `<g stroke="${INK}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">${body}</g>`;
-const puff = (x, y, s, f = 'cloud', o = 0.9) => `<path transform="translate(${x} ${y}) scale(${s})" fill="url(#${f})" opacity="${o}" d="M-30 6c-8 0-9-10-1-11 0-9 11-12 16-6 4-10 20-10 23 0 8-5 17 0 16 7 10 0 11 10 3 10z"/>`;
-const star = (x, y, r, f = '#fff3b8') => `<path fill="${f}" d="M${x} ${y - r}l${r * 0.28} ${r * 0.72} ${r * 0.72} ${r * 0.28}-${r * 0.72} ${r * 0.28}-${r * 0.28} ${r * 0.72}-${r * 0.28}-${r * 0.72}-${r * 0.72}-${r * 0.28} ${r * 0.72}-${r * 0.28}z"/>`;
-const speed = d => `<path d="${d}" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".85"/>`;
+import { g, puff, sky, speed, star } from './kit.js';
+import { LING } from './cards-ling.js';
 
 const ART = {
   shuttle: `${sky('sky1')}${puff(30, 84, 1)}${puff(128, 26, 0.8)}${speed('M8 74L58 54M16 88L66 68M10 58L40 46')}${g('<path d="M44 66C70 34 108 22 146 24 128 56 92 74 50 76z" fill="url(#woodlight)"/><path d="M70 60c16-14 34-22 50-24-10 14-28 24-46 30z" fill="url(#rainbow)"/><path d="M44 66C28 70 18 80 12 92" fill="none" stroke="#d95051"/>')}`,
@@ -50,4 +46,4 @@ const ART = {
   starrite: `${sky('night')}${star(22, 24, 6)}${star(138, 20, 7)}${star(146, 62, 5)}${star(14, 66, 5)}<path d="M80 6l56 32-22 52H46L24 38z" fill="none" stroke="#c6b8f3" stroke-width="2" stroke-dasharray="5 5"/>${star(80, 8, 8)}${star(134, 38, 8)}${star(114, 90, 7)}${star(46, 90, 7)}${star(26, 38, 8)}${g('<path d="M52 42h56v36H52z" fill="url(#paper)"/><path d="M52 42l28 22 28-22" fill="none"/>')}${star(80, 64, 15, '#ffd976')}<path d="M80 40V20" stroke="#fff3b8" stroke-width="4" stroke-dasharray="3 6"/>`,
   plume: `${sky('sky1')}${puff(130, 86, 0.9)}${g('<path d="M20 92C30 40 72 10 142 8c-6 40-44 76-104 78z" fill="url(#rainbow)"/><path d="M12 98C40 66 80 36 132 14" fill="none" stroke="#fff" stroke-width="4"/><path d="M52 66l-10-14M72 50L62 34M94 36l-6-14M62 72l22 0M82 58l24-2M102 42l24-4" fill="none" stroke="#fff" stroke-width="2.500"/>')}${star(34, 24, 7)}`,
 };
-export const cardArt = id => `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ART[id]}</svg>`;
+export const cardArt = id => `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${ART[id] || LING[id]}</svg>`;
