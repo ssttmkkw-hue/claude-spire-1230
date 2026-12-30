@@ -1,0 +1,12 @@
+{
+  "name": "fengji-qingyu",
+  "private": true,
+  "type": "module",
+  "description": "《风寄晴屿》纯静态卡牌构筑游戏。游戏本体无需安装或构建，本文件仅提供测试入口。",
+  "scripts": {
+    "start": "python3 -m http.server 3000 --bind 127.0.0.1",
+    "test": "node --test tests/*.test.mjs",
+    "simulate": "node tests/simulate.mjs --seed 1000 --runs 100",
+    "test:browser": "node tests/browser/run.mjs"
+  }
+}

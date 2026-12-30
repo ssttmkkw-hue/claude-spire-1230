@@ -1,0 +1,650 @@
+// 战斗规则。无 DOM、无动画。调用方负责传入可以放心改动的状态副本。
+import { CARDS, CHARACTERS, val, valsOf } from '../data/cards.js';
+import { RELICS } from '../data/relics.js';
+import { POTIONS } from '../data/potions.js';
+import { ENEMIES } from '../data/enemies.js';
+import { shuffle } from './rng.js';
+
+export const LIMITS = { energy: 12, stat: 40, block: 999, poison: 999, hand: 10, plays: 30, atoms: 512, depth: 32 };
+export const ENEMY_GUST_ROUND = 16;
+export const PLAYER_GUST_TURN = 26;
+
+/** 不合规则的输入，状态不会改变。 */
+export class RuleError extends Error {}
+/** 触发链超限，本次动作整体回滚。 */
+export class LimitError extends Error {}
+
+export const need = (cond, message) => { if (!cond) throw new RuleError(message); };
+
+/** 倍率合并成一个整数分式，最后只取整一次。 */
+export function attackDamage(base, weak, vuln) {
+  const num = Math.max(0, base) * (weak ? 3 : 1) * (vuln ? 7 : 1);
+  return Math.floor(num / ((weak ? 4 : 1) * (vuln ? 5 : 1)));
+}
+
+export const cardCost = card => Math.max(0, val(CARDS[card.id].cost, card.up) - (card.discount || 0));
+export const relicMods = run => run.relics.map(r => RELICS[r.id].mods).filter(Boolean);
+export const playLimit = run => Math.min(LIMITS.plays, ...relicMods(run).map(m => m.playLimit ?? LIMITS.plays));
+export const drawQuota = (run, turn) => Math.max(0, 5 + relicMods(run).reduce((s, m) => s + (m.quota ? m.quota(turn) : 0), 0));
+const baseEnergy = run => 3 + relicMods(run).reduce((s, m) => s + (m.energy || 0), 0);
+
+export class Battle {
+  constructor(run, { preview = false, ev = [] } = {}) {
+    this.run = run;
+    this.preview = preview;
+    this.ev = ev;
+    this.queue = [];
+    this.body = false;
+    this.draining = false;
+    this.depth = 0;
+    this.atoms = 0;
+    this.unknown = 0; // 预览中无法揭示的抽牌数
+  }
+
+  get c() { return this.run.combat; }
+  get p() { return this.run.combat.player; }
+  get over() { return !!this.run.combat.result; }
+  get living() { return this.c.enemies.filter(e => e.hp > 0); }
+  get colorCap() { return CHARACTERS[this.run.char].colorCap; }
+
+  /* ---------- 开战 ---------- */
+
+  static start(run, kind, enemyIds, ev = []) {
+    run.combat = {
+      kind, turn: 0, phase: 'player', result: null,
+      player: { block: 0, str: 0, dex: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0 },
+      energy: 0, color: 0,
+      hand: [], draw: [], discard: [], exhaust: [], limbo: [], powers: [], envelope: null,
+      enemies: enemyIds.map(id => ({
+        uid: run.nextUid++, id, hp: ENEMIES[id].hp, maxHp: ENEMIES[id].hp,
+        block: 0, str: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0, move: 0,
+      })),
+      t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0 },
+      next: { energy: 0, draw: 0 }, log: [],
+    };
+    const x = new Battle(run, { ev });
+    x.c.draw = run.deck.map(d => ({ uid: run.nextUid++, id: d.id, up: d.up, src: d.uid }));
+    shuffle(run, 'shuffle', x.c.draw);
+    for (const r of run.relics) delete r.used;
+    x.emit('battleStart');
+    x.beginTurn();
+    return x;
+  }
+
+  beginTurn() {
+    const { c, p, run } = this;
+    c.turn++;
+    p.block = 0;
+    c.t = { plays: 0, attacks: 0, spent: 0, spends: 0, mailed: false, received: 0 };
+    for (const w of c.powers) w.turnUses = 0;
+    this.push({ t: 'turn', turn: c.turn });
+    this.log(`第 ${c.turn} 回合开始`);
+    if (c.turn === 1) this.emit('firstClear');
+    if (c.turn >= PLAYER_GUST_TURN) this.loseLife(2 * (c.turn - 25), '逆风');
+    if (this.over) return;
+    if (p.poison > 0) {
+      const n = p.poison;
+      p.poison--;
+      this.loseLife(n, '中毒');
+      if (this.over) return;
+    }
+    c.energy = Math.min(LIMITS.energy, baseEnergy(run) + c.next.energy);
+    const quota = drawQuota(run, c.turn);
+    const extra = c.next.draw;
+    c.next = { energy: 0, draw: 0 };
+    let received = 0;
+    if (c.envelope) {
+      const card = c.envelope;
+      c.envelope = null;
+      received = 1;
+      c.n.receives++;
+      c.t.received++;
+      run.stats.receives++;
+      card.letter = true;
+      card.discount = c.n.receives % 2 === 0 ? 1 : 0;
+      c.hand.push(card);
+      this.push({ t: 'receive', uid: card.uid });
+      this.log(`收到来信“${this.nameOf(card)}”${card.discount ? '，本回合费用减 1' : ''}`);
+      this.emit('received', { nth: c.n.receives });
+    }
+    this.draw(Math.max(0, quota - received));
+    if (extra) this.draw(extra);
+    this.emit('turnStart');
+    if (!this.over) c.phase = 'player';
+  }
+
+  /* ---------- 玩家动作 ---------- */
+
+  findHand(uid) {
+    need(!this.over && this.c.phase === 'player', '现在不能操作手牌');
+    const i = this.c.hand.findIndex(k => k.uid === uid && k.id);
+    need(i >= 0, '这张牌已经不在手里了');
+    return i;
+  }
+
+  play(uid, targetUid) {
+    const { c, run } = this;
+    const i = this.findHand(uid);
+    const card = c.hand[i], def = CARDS[card.id], cost = cardCost(card);
+    need(c.t.plays < playLimit(run), `本回合已打满 ${playLimit(run)} 张牌`);
+    need(c.energy >= cost, `能量不足，还差 ${cost - c.energy} 点`);
+    let target = null;
+    if (needsTarget(def)) {
+      target = this.living.find(e => e.uid === targetUid);
+      need(target, '请先选择一个敌人');
+    }
+    const listeners = this.listeners();
+    const ctx = { letter: !!card.letter, card, up: card.up, target };
+    c.hand.splice(i, 1);
+    clean(card);
+    c.limbo.push(card);
+    c.energy -= cost;
+    c.t.plays++;
+    c.n.plays++;
+    if (def.type === 'attack') c.t.attacks++;
+    if (def.type === 'power') c.n.powers++;
+    if (!this.preview) run.stats.plays++;
+    this.push({ t: 'play', uid, id: card.id, up: card.up, kind: def.type, target: target?.uid });
+    this.log(`打出“${this.nameOf(card)}”${ctx.letter ? '（来信）' : ''}，花 ${cost} 能量`);
+
+    this.body = true;
+    this.exec(def.fx, ctx);
+    if (this.over) { this.body = false; return; }
+    c.limbo.pop();
+    if (def.type === 'power') c.powers.push({ uid: card.uid, id: card.id, up: card.up, turnUses: 0 });
+    else if (def.exhaust || def.rarity === 'temp') c.exhaust.push(card);
+    else c.discard.push(card);
+    this.body = false;
+    this.emit('played', { type: def.type, letter: ctx.letter, attacks: c.t.attacks, powers: c.n.powers }, listeners);
+    this.emit('settled');
+  }
+
+  mail(uid) {
+    const { c, run } = this;
+    const i = this.findHand(uid);
+    const card = c.hand[i];
+    need(!c.envelope && !c.t.mailed, '本回合已经寄过信了');
+    need(CARDS[card.id].rarity !== 'temp', '临时牌不能寄出');
+    need(!card.letter, '刚收到的来信，本回合不能再寄');
+    c.hand.splice(i, 1);
+    clean(card);
+    c.envelope = card;
+    c.t.mailed = true;
+    c.n.mails++;
+    if (!this.preview) {
+      run.stats.mails++;
+      run.stats.mailed[card.id] = (run.stats.mailed[card.id] || 0) + 1;
+    }
+    this.push({ t: 'mail', uid });
+    this.log(`把“${this.nameOf(card)}”寄给下一回合`);
+    this.emit('mailed', { nth: c.n.mails });
+    this.emit('settled');
+  }
+
+  potion(slot, targetUid) {
+    const { run, c } = this;
+    need(!this.over && c.phase === 'player', '现在不能使用药水');
+    const id = run.potions[slot];
+    need(id, '这个药水槽是空的');
+    const def = POTIONS[id];
+    const why = def.blocked?.(run);
+    need(!why, why);
+    let target = null;
+    if (def.target) {
+      target = this.living.find(e => e.uid === targetUid);
+      need(target, '请先选择一个敌人');
+    }
+    run.potions[slot] = null;
+    this.push({ t: 'potion', id });
+    this.log(`使用药水“${def.name}”`);
+    this.body = true;
+    def.use(this, target);
+    this.body = false;
+    this.drain();
+    if (!this.over) this.emit('potionUsed');
+  }
+
+  endTurn() {
+    need(!this.over && this.c.phase === 'player', '现在不能结束回合');
+    this.closeTurn();
+    if (!this.over) this.enemyRound();
+    if (!this.over) this.beginTurn();
+  }
+
+  closeTurn() {
+    const { c, p } = this;
+    c.phase = 'enemy';
+    this.push({ t: 'endTurn' });
+    this.emit('turnEnd');
+    if (this.over) return;
+    for (const zone of ['hand', 'draw', 'discard']) {
+      const temp = c[zone].filter(k => k.id && CARDS[k.id].rarity === 'temp');
+      c[zone] = c[zone].filter(k => !temp.includes(k));
+      temp.forEach(clean);
+      c.exhaust.push(...temp);
+    }
+    c.hand.forEach(clean);
+    c.discard.push(...c.hand.filter(k => k.id));
+    c.hand = [];
+    c.energy = 0;
+    if (p.weak > 0) p.weak--;
+    for (const e of this.living) decayVuln(e);
+  }
+
+  enemyRound() {
+    const { c, p } = this;
+    for (const e of [...this.living]) {
+      if (this.over) return;
+      if (e.hp <= 0) continue;
+      const def = ENEMIES[e.id];
+      this.push({ t: 'enemyAct', uid: e.uid });
+      e.block = 0;
+      if (c.turn >= ENEMY_GUST_ROUND) e.str = Math.min(LIMITS.stat, e.str + 1);
+      if (e.poison > 0) {
+        const n = e.poison;
+        e.poison--;
+        this.log(`${def.name}因中毒失去 ${n} 生命`);
+        this.hurt(e, n, { direct: true });
+        this.checkDeaths();
+        if (this.over) return;
+        if (e.hp <= 0) continue;
+      }
+      for (const op of def.moves[e.move]) {
+        this.enemyOp(e, def, op);
+        if (this.over) return;
+      }
+      if (e.weak > 0) e.weak--;
+      e.move = (e.move + 1) % def.moves.length;
+    }
+    decayVuln(p);
+  }
+
+  enemyOp(e, def, op) {
+    const { p } = this;
+    this.tick();
+    if (op.op === 'atk') {
+      for (let i = 0; i < op.t; i++) {
+        const dmg = attackDamage(op.n + e.str, e.weak > 0, p.vuln > 0);
+        this.hurtPlayer(dmg, def.name, e.uid);
+        this.checkDeaths();
+        if (this.over) return;
+      }
+    } else if (op.op === 'block') {
+      e.block = Math.min(LIMITS.block, e.block + op.n);
+      this.push({ t: 'block', who: e.uid, n: op.n, block: e.block });
+      this.log(`${def.name}得 ${op.n} 格挡`);
+    } else if (op.op === 'str') {
+      e.str = Math.min(LIMITS.stat, e.str + op.n);
+      this.push({ t: 'status', who: e.uid, text: `力量 +${op.n}`, good: true });
+      this.log(`${def.name}得 ${op.n} 力量`);
+    } else if (op.op === 'weak') this.addStatus(p, 'weak', op.n, def.name);
+    else if (op.op === 'vuln') this.addStatus(p, 'vuln', op.n, def.name);
+    else if (op.op === 'poison') this.addStatus(p, 'poison', op.n, def.name);
+  }
+
+  /* ---------- 效果解释器 ---------- */
+
+  exec(fx, ctx) {
+    for (const e of fx) {
+      if (this.over) return;
+      this.tick();
+      const n = val(e.n, ctx.up);
+      switch (e.op) {
+        case 'hit':
+          for (let i = 0; i < (val(e.times, ctx.up) || 1); i++) {
+            const targets = e.all ? this.living : ctx.target.hp > 0 ? [ctx.target] : [];
+            if (this.over || !targets.length) break;
+            this.attack(targets, n);
+          }
+          break;
+        case 'block': this.block(n, true); break;
+        case 'color': this.gainColor(n); break;
+        case 'fillColor': this.gainColor(this.colorCap - this.c.color); break;
+        case 'draw': this.draw(n); break;
+        case 'energy': this.gainEnergy(n); break;
+        case 'str': this.gainStr(n); break;
+        case 'dex': this.gainDex(n); break;
+        case 'weak': case 'vuln': case 'poison':
+          for (const t of e.all ? this.living : [ctx.target]) if (t.hp > 0) this.addStatus(t, e.op, n);
+          break;
+        case 'make': this.make(e.card, n); break;
+        case 'spend': {
+          const extra = e.each || e.then;
+          // 后续全是对原目标的攻击而目标已倒下时，不白白花掉资源。
+          if (ctx.target && ctx.target.hp <= 0 && extra.every(q => q.op === 'hit' && !q.all)) break;
+          const amount = e.n !== undefined ? (this.c.color >= n ? n : 0) : Math.min(this.c.color, val(e.upTo, ctx.up));
+          if (!amount) break;
+          this.spendColor(amount);
+          if (e.each) for (let i = 0; i < amount; i++) this.exec(e.each, ctx);
+          else this.exec(e.then, ctx);
+          break;
+        }
+        case 'if': if (this.cond(e.cond, ctx)) this.exec(e.then, ctx); break;
+        default: throw new Error(`未知效果 ${e.op}`);
+      }
+    }
+  }
+
+  cond(name, ctx) {
+    if (name === 'mailed') return this.c.t.mailed;
+    if (name === 'letter') return ctx.letter;
+    throw new Error(`未知条件 ${name}`);
+  }
+
+  /* ---------- 原子效果 ---------- */
+
+  tick() {
+    if (++this.atoms > LIMITS.atoms) throw new LimitError('连锁效果过长，这一步已撤回');
+  }
+
+  attack(targets, base) {
+    this.tick();
+    const { p } = this;
+    for (const e of targets) {
+      const dmg = attackDamage(base + p.str, p.weak > 0, e.vuln > 0);
+      const lost = this.hurt(e, dmg);
+      this.log(`击中${ENEMIES[e.id].name}，造成 ${dmg} 伤害${dmg > lost ? `，格挡吸收 ${dmg - lost}` : ''}`);
+    }
+    this.checkDeaths();
+  }
+
+  hurt(e, dmg, { direct = false } = {}) {
+    const absorbed = direct ? 0 : Math.min(e.block, dmg);
+    e.block -= absorbed;
+    const lost = Math.min(e.hp, dmg - absorbed);
+    e.hp -= lost;
+    this.push({ t: 'hurt', who: e.uid, dmg, absorbed, lost, hp: e.hp, block: e.block, direct });
+    return lost;
+  }
+
+  directDamage(e, n, label) {
+    this.tick();
+    this.log(`${label}使${ENEMIES[e.id].name}失去 ${n} 生命`);
+    this.hurt(e, n, { direct: true });
+    this.checkDeaths();
+  }
+
+  hurtPlayer(dmg, source, by) {
+    const { p, run } = this;
+    const absorbed = Math.min(p.block, dmg);
+    p.block -= absorbed;
+    const lost = dmg - absorbed;
+    run.hp = Math.max(0, run.hp - lost);
+    this.record(source, lost, { dmg, absorbed });
+    this.push({ t: 'hurt', who: 'p', by, dmg, absorbed, lost, hp: run.hp, block: p.block });
+    this.log(`${source}攻击 ${dmg}，格挡吸收 ${absorbed}，失去 ${lost} 生命`);
+  }
+
+  loseLife(n, source) {
+    this.tick();
+    const { run } = this;
+    run.hp = Math.max(0, run.hp - n);
+    this.record(source, n, { dmg: n, absorbed: 0 });
+    this.push({ t: 'hurt', who: 'p', dmg: n, absorbed: 0, lost: n, hp: run.hp, block: this.p.block, direct: true });
+    this.log(`因${source}失去 ${n} 生命`);
+    this.checkDeaths();
+  }
+
+  record(source, lost, detail) {
+    const { stats } = this.run;
+    if (lost <= 0) return;
+    stats.damage[source] = (stats.damage[source] || 0) + lost;
+    stats.lastHit = { source, lost, ...detail, act: this.run.act, floor: this.run.floor, turn: this.c.turn };
+  }
+
+  checkDeaths() {
+    if (this.over) return;
+    if (this.run.hp <= 0) { this.c.result = 'lose'; this.queue = []; return; }
+    for (const e of this.c.enemies) {
+      if (e.hp <= 0 && !e.dead) {
+        e.dead = true;
+        e.block = 0;
+        this.push({ t: 'die', who: e.uid });
+        this.log(`${ENEMIES[e.id].name}退场`);
+      }
+    }
+    if (!this.living.length) { this.c.result = 'win'; this.queue = []; }
+  }
+
+  block(n, fromCard = false) {
+    this.tick();
+    const got = Math.max(0, n + (fromCard ? this.p.dex : 0));
+    this.p.block = Math.min(LIMITS.block, this.p.block + got);
+    this.push({ t: 'block', who: 'p', n: got, block: this.p.block });
+    this.log(`得 ${got} 格挡`);
+  }
+
+  gainColor(n) {
+    this.tick();
+    const got = Math.min(n, this.colorCap - this.c.color);
+    if (got <= 0) return;
+    this.c.color += got;
+    this.push({ t: 'color', n: got, color: this.c.color });
+    this.log(`得 ${got} 风彩`);
+  }
+
+  /** 一次花费只产生一个事件，点数另记。 */
+  spendColor(n) {
+    this.tick();
+    const { c } = this;
+    c.color -= n;
+    c.t.spent += n;
+    c.t.spends++;
+    this.push({ t: 'color', n: -n, color: c.color });
+    this.log(`花 ${n} 风彩`);
+    this.emit('spent', { amount: n, nth: c.t.spends });
+  }
+
+  gainEnergy(n) {
+    this.tick();
+    this.c.energy = Math.min(LIMITS.energy, this.c.energy + n);
+    this.push({ t: 'energy', n });
+    this.log(`得 ${n} 能量`);
+  }
+
+  gainStr(n) { this.stat('str', '力量', n); }
+  gainDex(n) { this.stat('dex', '敏捷', n); }
+  stat(key, name, n) {
+    this.tick();
+    this.p[key] = Math.min(LIMITS.stat, this.p[key] + n);
+    this.push({ t: 'status', who: 'p', text: `${name} +${n}`, good: true });
+    this.log(`得 ${n} ${name}`);
+  }
+
+  heal(n) {
+    this.tick();
+    const got = Math.min(n, this.run.maxHp - this.run.hp);
+    this.run.hp += got;
+    this.push({ t: 'heal', who: 'p', n: got, hp: this.run.hp });
+    this.log(`回复 ${got} 生命`);
+  }
+
+  addStatus(who, key, n, source) {
+    this.tick();
+    const name = { weak: '虚弱', vuln: '易伤', poison: '中毒' }[key];
+    who[key] = Math.min(LIMITS.poison, who[key] + n);
+    if (key === 'vuln') who.vulnFresh = true;
+    this.push({ t: 'status', who: who === this.p ? 'p' : who.uid, text: `${name} +${n}`, good: false });
+    this.log(who === this.p ? `${source}施加 ${n} 层${name}` : `${ENEMIES[who.id].name}得 ${n} 层${name}`);
+  }
+
+  draw(n) {
+    const { c } = this;
+    for (let i = 0; i < n; i++) {
+      this.tick();
+      if (c.hand.length >= LIMITS.hand) { this.log('手牌已满，停止抽牌'); return; }
+      if (this.preview) {
+        // 预览只知道会抽到几张，不看牌堆顺序，也不动随机数。
+        if (this.unknown >= c.draw.length + c.discard.length) return;
+        this.unknown++;
+        c.hand.push({ uid: -this.unknown, id: null });
+        continue;
+      }
+      if (!c.draw.length) {
+        if (!c.discard.length) return;
+        c.draw = shuffle(this.run, 'shuffle', c.discard);
+        c.discard = [];
+        this.push({ t: 'shuffle' });
+        this.log('弃牌堆洗回抽牌堆');
+      }
+      const card = c.draw.pop();
+      c.hand.push(card);
+      this.push({ t: 'draw', uid: card.uid });
+    }
+  }
+
+  make(id, n) {
+    const { c, run } = this;
+    for (let i = 0; i < n; i++) {
+      this.tick();
+      const card = { uid: run.nextUid++, id, up: false, src: null };
+      if (c.hand.length < LIMITS.hand) c.hand.push(card);
+      else { c.discard.push(card); this.log(`手牌已满，“${CARDS[id].name}”进入弃牌堆`); }
+    }
+  }
+
+  /* ---------- 触发队列 ---------- */
+
+  listeners() {
+    return [
+      ...this.run.relics.map(self => ({ self, def: RELICS[self.id], v: {} })),
+      ...this.c.powers.map(self => ({ self, def: CARDS[self.id], v: valsOf(CARDS[self.id], self.up), power: true })),
+    ];
+  }
+
+  emit(type, data = {}, listeners = this.listeners()) {
+    if (this.over) return;
+    const depth = this.depth + 1;
+    if (depth > LIMITS.depth) throw new LimitError('连锁触发过深，这一步已撤回');
+    for (const l of listeners) {
+      const fn = l.def.on?.[type];
+      if (fn) this.queue.push({ fn, l, data, depth });
+    }
+    if (!this.body) this.drain();
+  }
+
+  drain() {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      while (this.queue.length && !this.over) {
+        const { fn, l, data, depth } = this.queue.shift();
+        this.depth = depth;
+        this.tick();
+        fn(this, l.self, data, l.v);
+      }
+    } finally {
+      this.draining = false;
+      this.depth = 0;
+    }
+  }
+
+  trigger(self) {
+    const name = (RELICS[self.id] || CARDS[self.id]).name;
+    this.push({ t: 'trigger', id: self.id });
+    this.log(`“${name}”触发`);
+  }
+
+  nameOf(card) { return CARDS[card.id].name + (card.up ? '·已升级' : ''); }
+  push(e) { this.ev.push(e); }
+  log(text) {
+    if (this.preview) return;
+    this.c.log.push({ turn: this.c.turn, text });
+    if (this.c.log.length > 80) this.c.log.shift();
+  }
+}
+
+function clean(card) { delete card.letter; delete card.discount; }
+
+function decayVuln(who) {
+  if (who.vulnFresh) who.vulnFresh = false;
+  else if (who.vuln > 0) who.vuln--;
+}
+
+export function needsTarget(def) {
+  const single = fx => fx.some(e =>
+    (['hit', 'weak', 'vuln', 'poison'].includes(e.op) && !e.all) || (e.then && single(e.then)) || (e.each && single(e.each)));
+  return single(def.fx);
+}
+
+/* ---------- 只读预览 ---------- */
+
+/** 不可打出时返回原因，可打出返回 null。 */
+export function playBlocked(run, card) {
+  const c = run.combat;
+  if (!c || c.phase !== 'player') return '现在不能出牌';
+  if (c.t.plays >= playLimit(run)) return `本回合已打满 ${playLimit(run)} 张牌`;
+  const cost = cardCost(card);
+  if (c.energy < cost) return `能量不足，还差 ${cost - c.energy} 点`;
+  return null;
+}
+
+export function mailBlocked(run, card) {
+  const c = run.combat;
+  if (c.t.mailed || c.envelope) return '本回合已经寄过信了';
+  if (CARDS[card.id].rarity === 'temp') return '临时牌不能寄出';
+  if (card.letter) return '刚收到的来信，本回合不能再寄';
+  return null;
+}
+
+/** 只复制战斗推演会改动的部分，牌组、地图等只读共享。 */
+function previewCopy(run) {
+  const c = run.combat;
+  const each = list => list.map(k => ({ ...k }));
+  return {
+    ...run, relics: each(run.relics), potions: [...run.potions], rng: { ...run.rng },
+    stats: { ...run.stats, damage: {}, mailed: {} },
+    combat: {
+      ...c, player: { ...c.player }, enemies: each(c.enemies), hand: each(c.hand), powers: each(c.powers),
+      draw: [...c.draw], discard: [...c.discard], exhaust: [...c.exhaust], limbo: [],
+      envelope: c.envelope && { ...c.envelope }, t: { ...c.t }, n: { ...c.n }, next: { ...c.next }, log: [],
+    },
+  };
+}
+
+/** 推演“现在结束回合”后敌方整轮的结果，不包含下回合抽牌。 */
+export function forecast(run) {
+  const copy = previewCopy(run);
+  const x = new Battle(copy, { preview: true });
+  return finishForecast(x, run.hp);
+}
+
+function finishForecast(x, hpBefore) {
+  const { run, c } = x;
+  const from = x.ev.length;
+  const start = Object.fromEntries(x.living.map(e => [e.uid, e.move]));
+  if (!x.over) x.closeTurn();
+  if (!x.over) x.enemyRound();
+  const foes = {};
+  for (const uid of Object.keys(start)) foes[uid] = { hits: [], through: 0, dies: false };
+  for (const e of x.ev.slice(from)) {
+    if (e.t === 'hurt' && e.who === 'p' && foes[e.by]) { foes[e.by].hits.push(e.dmg); foes[e.by].through += e.lost; }
+    if (e.t === 'die' && foes[e.who]) foes[e.who].dies = true;
+  }
+  return { loss: hpBefore - run.hp, dead: c.result === 'lose', win: c.result === 'win', foes };
+}
+
+/** 推演打出一张牌（或寄出、用药）后的可见变化。 */
+export function previewAction(run, action) {
+  const copy = previewCopy(run);
+  const x = new Battle(copy, { preview: true });
+  try {
+    if (action.type === 'play') x.play(action.uid, action.target);
+    else if (action.type === 'mail') x.mail(action.uid);
+    else x.potion(action.slot, action.target);
+  } catch (e) {
+    if (e instanceof RuleError || e instanceof LimitError) return { error: e.message };
+    throw e;
+  }
+  const c = copy.combat;
+  const out = {
+    run: copy, unknown: x.unknown, win: c.result === 'win',
+    energy: c.energy, color: c.color, block: c.player.block, heal: copy.hp - run.hp,
+    foes: c.enemies.map((e, i) => {
+      const old = run.combat.enemies[i];
+      return { uid: e.uid, lost: old.hp - e.hp, hp: e.hp, absorbed: old.block - e.block, dead: e.hp <= 0, vuln: e.vuln - old.vuln, weak: e.weak - old.weak };
+    }),
+  };
+  out.after = out.win ? { loss: 0, dead: false, win: true, foes: {} } : finishForecast(new Battle(previewCopy(copy), { preview: true }), copy.hp);
+  return out;
+}

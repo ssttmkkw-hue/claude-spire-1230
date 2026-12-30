@@ -1,0 +1,90 @@
+// 无第三方依赖的最小浏览器驱动：直接用调试协议控制本机 Chrome。
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.md': 'text/plain' };
+export async function serve(root) {
+  const server = createServer(async (q, s) => {
+    const path = normalize(new URL(q.url, 'http://x').pathname).replace(/\/$/, '/index.html');
+    try { const data = await readFile(join(root, path)); s.writeHead(200, { 'content-type': `${MIME[extname(path)] || 'application/octet-stream'}; charset=utf-8`, 'cache-control': 'no-store' }); s.end(data); } catch { s.writeHead(404); s.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
+}
+
+export async function launch() {
+  const dir = await mkdtemp(join(tmpdir(), 'fengji-'));
+  const proc = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0', '--no-first-run', '--disable-background-networking', '--force-device-scale-factor=1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  process.on('exit', () => proc.kill());
+  const ws = await new Promise((ok, no) => {
+    let text = '';
+    proc.stderr.on('data', d => { text += d; const m = /ws:\/\/\S+/.exec(text); if (m) ok(m[0]); });
+    proc.on('exit', () => no(new Error(`浏览器启动失败：${text}`)));
+    proc.on('error', no);
+  });
+  const sock = new WebSocket(ws);
+  await new Promise((ok, no) => { sock.onopen = ok; sock.onerror = no; });
+  let n = 0;
+  const waiting = new Map(), handlers = [];
+  sock.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); } else handlers.forEach(h => h(m));
+  };
+  const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const id = ++n; waiting.set(id, { ok, no }); sock.send(JSON.stringify({ id, method, params, sessionId })); });
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const cmd = (m, p) => send(m, p, sessionId);
+  const page = { errors: [], requests: [], cmd };
+  handlers.push(m => {
+    if (m.method === 'Runtime.exceptionThrown') page.errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') page.errors.push(m.params.args.map(a => a.value).join(' '));
+    if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') page.errors.push(m.params.entry.text);
+    if (m.method === 'Network.requestWillBeSent') page.requests.push(m.params.request.url);
+  });
+  for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cmd(`${d}.enable`);
+  page.sleep = ms => new Promise(r => setTimeout(r, ms));
+  page.eval = async expr => {
+    const r = await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  page.goto = async url => { await cmd('Page.navigate', { url }); await page.wait('document.querySelector("#app .screen")'); };
+  page.reload = async () => { await page.eval('window.__old = 1'); await cmd('Page.reload'); await page.wait('!window.__old && document.querySelector("#app .screen")'); };
+  page.wait = async (expr, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      try { if (await page.eval(`!!(${expr})`)) return; } catch { /* 页面切换中 */ }
+      if (Date.now() > end) throw new Error(`等待超时：${expr}`);
+      await page.sleep(25);
+    }
+  };
+  page.size = async (width, height, touch = false) => {
+    page.touch = touch;
+    await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
+    await cmd('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: 1 });
+  };
+  /** 用真实坐标点按；目标被遮住或不可用时报错。 */
+  page.click = async sel => {
+    let p, last = '';
+    // 发牌、转场期间元素还在移动，像真人一样稍等再点。
+    for (let i = 0; i < 40; i++) {
+      p = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return { e: '找不到' }; if (el.matches('.hand .card') && document.querySelector('.hand .deal')) return { e: '仍在发牌' }; const b = el.getBoundingClientRect(); if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) el.scrollIntoView({ block: 'nearest', inline: el.matches('.hand .card') ? 'start' : 'nearest', behavior: 'instant' }); if (el.disabled) return { e: '已禁用' };
+      const r = el.getBoundingClientRect(); for (const [fx, fy] of [[.5, .5], [.2, .5], [.12, .3], [.5, .2], [.8, .5]]) { const x = r.left + r.width * fx, y = r.top + r.height * fy, hit = document.elementFromPoint(x, y); if (hit && el.contains(hit)) return { x, y }; } return { e: '被遮住' }; })()`);
+      const now = JSON.stringify(p);
+      if (!p.e && now === last) break;
+      last = now;
+      await page.sleep(page.touch ? 90 : 40);
+    }
+    if (p.e) throw new Error(`${sel} ${p.e}`);
+    if (page.touch) {
+      await cmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
+      await cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+  };
+  page.shot = async () => Buffer.from((await cmd('Page.captureScreenshot', { format: 'png' })).data, 'base64');
+  page.close = async () => { sock.close(); const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); };
+  return page;
+}
