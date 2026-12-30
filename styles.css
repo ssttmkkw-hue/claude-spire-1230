@@ -43,8 +43,8 @@ i { font-style: normal; }
 .btn:disabled { background: #e6e3da; color: #5d6472; border-color: #8b93a3; box-shadow: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 0 var(--ink); } }
 
-/* 顶栏 */
-.top { display: flex; align-items: center; gap: 6px 14px; padding: calc(6px + var(--st)) calc(14px + var(--sr)) 6px calc(14px + var(--sl)); background: #fff8e7ee; border-bottom: 2px solid var(--ink); }
+/* 顶栏。叠在舞台之上，意图上浮放大时不会盖住药水和工具的边缘。 */
+.top { position: relative; z-index: 3; display: flex; align-items: center; gap: 6px 14px; padding: calc(6px + var(--st)) calc(14px + var(--sr)) 6px calc(14px + var(--sl)); background: #fff8e7ee; border-bottom: 2px solid var(--ink); }
 .where { display: flex; flex-direction: column; line-height: 1.2; } .where b { font: 700 18px var(--title); } .where span { font-size: 13px; color: var(--soft); white-space: nowrap; }
 .stat { display: flex; align-items: center; gap: 4px; font-size: 18px; } .stat span { font-size: 15px; color: var(--soft); }
 .slots { display: flex; gap: 4px; }

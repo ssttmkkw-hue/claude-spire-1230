@@ -1,8 +1,8 @@
 // 首次引导与查词。只读当前局面，挑出此刻真正做得到的一步来提示；不改规则状态，不动随机数，不拦操作。
 import { BLOOM, CARDS, CHARACTERS } from '../data/cards.js';
-import { ENEMIES, moveOf } from '../data/enemies.js';
+import { ENEMIES } from '../data/enemies.js';
 import { GLOSSARY } from '../data/acts.js';
-import { cardCost, drawQuota, ENEMY_GUST_ROUND, forecast, gustLoss, mailBlocked, needsTarget, playBlocked, PLAYER_GUST_TURN, previewAction } from '../core/combat.js';
+import { cardCost, drawQuota, ENEMY_GUST_ROUND, forecast, gustLoss, mailBlocked, needsTarget, playBlocked, PLAYER_GUST_TURN, previewAction, shownMoves } from '../core/combat.js';
 import { moveText } from '../core/describe.js';
 
 const quote = card => `“${CARDS[card.id].name}”`;
@@ -12,8 +12,8 @@ const spends = fx => fx.some(e => ['spend', 'spendHit', 'budHit'].includes(e.op)
 /** 每条返回 { text, at }，眼下不适用时返回 null，留到合适的时候再出现。次序就是讲解次序。 */
 const FIGHT = {
   intent(run, c) {
-    const e = c.enemies.find(k => k.hp > 0), { loss, dead } = forecast(run);
-    return { at: `.foe[data-who="${e.uid}"] .intent`, text: `${ENEMIES[e.id].name}头顶是它的下一步：${moveOf(e).map(moveText).join('，')}。现在就结束回合，会${dead ? '被击倒' : loss ? `失去 ${loss} 生命` : '不失血'}。` };
+    const e = c.enemies.find(k => k.hp > 0), { loss, dead, foes } = forecast(run), seen = foes[e.uid];
+    return { at: `.foe[data-who="${e.uid}"] .intent`, text: `${ENEMIES[e.id].name}头顶是它的下一步：${seen?.dies ? '行动前就会倒下' : shownMoves(run, e, seen).map(moveText).join('，')}。现在就结束回合，会${dead ? '被击倒' : loss ? `失去 ${loss} 生命` : '不失血'}。` };
   },
   block(run, c) {
     const now = forecast(run).loss, foe = c.enemies.find(k => k.hp > 0).uid;

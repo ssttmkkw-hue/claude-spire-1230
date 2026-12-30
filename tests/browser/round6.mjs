@@ -167,7 +167,9 @@ try {
     // 边做边学：打出一张牌，提示随之换下一条。
     await prefs({ helped: false }); run = X.duo(); await put(run); const a = decide(run); await perform(run, a, 0); await rev(run.rev + 1); assert.deepEqual(await load(), plain(X.step(run, a))); assert.notEqual(await tip(), 'intent');
     await prefs(); await put(X.crowd()); await click('.hero .under'); await click('dialog .kw[data-term="中毒"]'); assert.match(await text('dialog'), /你：3 层，你下回合开始时失去 3 生命.*折帆雀：12 层/s); await snap('查词-中毒'); await click('dialog [data-do="back"]'); assert.equal(await text('dialog h2'), '岚沐'); await close(); assert.deepEqual(await load(), plain(X.crowd()));
-    report.push(`引导按局面依次出现：${[...seen, ...later].filter((k, i, l) => l.indexOf(k) === i).join('、')}，可跳过与重看，局面不变；查词写明实际层数`);
+    // 有力量、虚弱时，引导写的攻击数字与头顶一致。
+    await prefs({ helped: false }); await put(X.crowd()); assert.equal(await tip(), 'intent'); assert.ok((await text('.coach')).includes(`攻击 ${await text('.foe .intent .atk b')}`), await text('.coach'));
+    await prefs(); report.push(`引导按局面依次出现：${[...seen, ...later].filter((k, i, l) => l.indexOf(k) === i).join('、')}，可跳过与重看，局面不变；查词写明实际层数`);
   }
 
   /* 六、难度：界面选择、同种重试保留，意图与详情读同一份数值。 */
@@ -194,6 +196,9 @@ try {
       let p = await at('.hand .card:last-child'); await touch('touchStart', [p]); for (let k = 1; k < 6; k++) await touch('touchMove', [[p[0] - k * 12, p[1]]]); await touch('touchEnd', []); await touch('touchStart', [p]); await touch('touchCancel', []); assert.deepEqual(await load(), plain(run)); assert.equal(await page.eval('window.__app.combat.sel'), null);
       await touch('touchStart', [p]); await page.sleep(460); await touch('touchEnd', []); await page.wait(open); await page.sleep(380); await close(); assert.deepEqual(await load(), plain(run)); assert.equal(await page.eval('window.__app.combat.sel'), null);
     }
+    // 意图上浮又放大的那一瞬，也不占用正上方药水槽的命中范围。
+    await page.size(740, 360, true); await put(X.crowd('ling')); await page.eval(`(() => { const s = document.createElement('style'); s.id = 'lift'; s.textContent = '.intent { animation: none !important; transform: translateY(-4px) !important; scale: 1.16 !important; }'; document.head.append(s); })()`);
+    assert.ok(await page.eval(`(() => { const s = document.querySelector('.top').getBoundingClientRect(); return [...document.querySelectorAll('.intent')].some(i => i.getBoundingClientRect().top < s.bottom - 2); })()`), '意图确实伸进了顶栏'); assert.deepEqual(await page.eval(`(() => [...document.querySelectorAll('.top .slot, .top .tool')].filter(e => { const r = e.getBoundingClientRect(); for (let x = r.left + 10; x < r.right - 10; x += 2) if (!e.contains(document.elementFromPoint(x, r.bottom - 1))) return true; return false; }).map(e => e.className))()`), []); await page.eval(`document.querySelector('#lift').remove()`); await page.size(844, 390, true);
     // 地图、弹层打开时旋转。
     await put(X.step(X.step(X.reward(), { type: 'skipCard' }), { type: 'leaveReward' })); await click('.node.can'); const picked = await page.eval('document.querySelector(".node.picked").dataset.node'); await page.size(390, 844, true); await page.sleep(200); assert.equal(await page.eval('document.querySelector(".node.picked").dataset.node'), picked); assert.ok(await page.eval('(() => { const n = document.querySelector(".node.picked").getBoundingClientRect(), s = document.querySelector(".scroller").getBoundingClientRect(); return n.top >= s.top && n.bottom <= s.bottom; })()'), '旋转后选中的落脚点仍在画面里'); await audit('旋转后的航线');
     await put(X.door('shop')); await click('[data-do="removeCard"]'); await click('dialog .card'); await page.size(844, 390, true); await page.sleep(200); await audit('弹层里旋转'); assert.ok(await page.eval('!!document.querySelector("dialog .card.picked")')); await close();

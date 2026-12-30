@@ -802,6 +802,9 @@ function previewCopy(run) {
   };
 }
 
+/** 敌人这次行动的实际数值：攻击换成计入力量、虚弱与易伤后的每段伤害，其余照行动表。seen 为 forecast 里这只敌人的推演。 */
+export const shownMoves = (run, e, seen) => moveOf(e).map(op => (op.op === 'atk' ? { ...op, n: seen?.hits[0] ?? attackDamage(op.n + e.str, e.weak > 0, run.combat.player.vuln > 0) } : op));
+
 /** 推演“现在结束回合”后敌方整轮的结果，并列出下回合开始时必定发生的失血。不包含下回合抽牌。 */
 export function forecast(run) {
   const copy = previewCopy(run);

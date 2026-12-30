@@ -1,9 +1,9 @@
 // 战斗界面。规则结果先提交，动画只回放事件，随时可以跳到最终状态。
 import { BLOOM, CARDS, CHARACTERS } from '../data/cards.js';
-import { ENEMIES, moveOf, phaseLine } from '../data/enemies.js';
+import { ENEMIES, phaseLine } from '../data/enemies.js';
 import { POTIONS } from '../data/potions.js';
 import { RELICS } from '../data/relics.js';
-import { attackDamage, cardCost, chargedHit, drawQuota, endPlan, forecast, mailBlocked, mailPlan, needsTarget, playBlocked, playLimit, previewAction, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
+import { cardCost, chargedHit, drawQuota, endPlan, forecast, mailBlocked, mailPlan, needsTarget, playBlocked, playLimit, previewAction, shownMoves, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
 import { describe, formula, liveContext, moveText } from '../core/describe.js';
 import { ACTORS } from '../art/actors.js';
 import { DECKS, SCENES } from '../art/scenes.js';
@@ -23,13 +23,12 @@ const BARS = `<span class="fname"></span><span class="bars"><span class="hpbar" 
 /** 敌人意图：攻击数字取自整轮推演，已计入中毒、力量、虚弱与易伤。 */
 function intentHtml(run, e, seen) {
   if (seen?.dies) return `<span class="it doom">${icon('debuff')}<b>行动前倒下</b></span>`;
-  const hits = seen?.hits || [];
-  return moveOf(e).map(op => {
+  return shownMoves(run, e, seen).map(op => {
     if (op.op === 'charge') {
       const next = chargedHit(run, e);
       return `<span class="it charge">${icon('charge')}<b>蓄势<small>下次 ${next.n}${next.t > 1 ? `×${next.t}` : ''}</small></b></span>`;
     }
-    if (op.op === 'atk') return `<span class="it atk">${icon('atk')}<b>${hits[0] ?? attackDamage(op.n + e.str, e.weak > 0, run.combat.player.vuln > 0)}${op.t > 1 ? `<small>×${op.t}</small>` : ''}</b></span>`;
+    if (op.op === 'atk') return `<span class="it atk">${icon('atk')}<b>${op.n}${op.t > 1 ? `<small>×${op.t}</small>` : ''}</b></span>`;
     if (op.op === 'block') return `<span class="it def">${icon('block')}<b>${op.n}</b></span>`;
     if (op.op === 'str') return `<span class="it buff">${icon('buff')}<b>力+${op.n}</b></span>`;
     return `<span class="it hex">${icon('debuff')}<b>${{ weak: '虚弱', vuln: '易伤', poison: '中毒' }[op.op]}${op.n}</b></span>`;
@@ -176,7 +175,7 @@ export class CombatView {
       const el = this.actor(e.uid), it = $('.intent', el), seen = this.seen.foes[e.uid];
       it.innerHTML = intentHtml(run, e, seen);
       it.classList.remove('spent');
-      it.setAttribute('aria-label', `${foeName(c, e)}的意图：${moveOf(e).map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
+      it.setAttribute('aria-label', `${foeName(c, e)}的意图：${seen?.dies ? '行动前倒下' : shownMoves(run, e, seen).map(moveText).join('，')}。预计让你失去 ${seen?.through || 0} 生命。点开看完整行动`);
     }
   }
 

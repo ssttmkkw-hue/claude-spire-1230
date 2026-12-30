@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, newRun } from '../src/core/run.js';
-import { forecast, playBlocked, mailBlocked, previewAction } from '../src/core/combat.js';
+import { forecast, playBlocked, mailBlocked, previewAction, shownMoves } from '../src/core/combat.js';
 import { GLOSSARY } from '../src/data/acts.js';
 import { lasting, nextTip, related, termNow, TIP_IDS } from '../src/ui/guide.js';
 import { prospect } from '../src/ui/screens.js';
@@ -38,6 +38,16 @@ test('引导只提示做得到的事，不改局面，每名角色两百步里�
     assert.deepEqual([...met].sort(), [...TIP_IDS].sort(), char);
   }
   eq(nextTip(newRun({ seed: '1' }), []), null, '选委托时不打扰');
+});
+
+test('意图提示写计入状态后的数值，与敌人头顶一致', () => {
+  const say = (foe, player = {}) => { const s = scene({ hand: ['shuttle'], foe, player }), was = JSON.stringify(s.run), t = nextTip(s.run, []).text; eq(JSON.stringify(s.run), was); return t; };
+  assert.match(say({}), /攻击 6。/); assert.match(say({ str: 3 }), /攻击 9。/); assert.match(say({ str: 3, weak: 1 }), /攻击 6。/); assert.match(say({ str: 1 }, { vuln: 1 }), /攻击 9。/);
+  assert.match(say({ hp: 2, poison: 5 }), /行动前就会倒下/);
+  // 逐段相同，且等于真正挨到的每一段。
+  const s = scene({ hand: ['shuttle'], foe: { str: 2 }, player: { vuln: 1 } }), seen = forecast(s.run).foes[s.foe.uid], shown = shownMoves(s.run, s.foe, seen).find(o => o.op === 'atk');
+  const hits = act(s.run, { type: 'endTurn' }).ev.filter(e => e.t === 'hurt' && e.who === 'p' && e.by === s.foe.uid).map(e => e.dmg);
+  assert.deepEqual(hits, Array(shown.t).fill(shown.n));
 });
 
 test('没有合适的牌时改用说明，不点名手牌', () => {
