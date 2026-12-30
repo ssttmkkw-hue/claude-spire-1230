@@ -143,7 +143,9 @@ export class CombatView {
   lossText(f, prefix) {
     if (f.win) return `<b class="safe">${prefix}敌人会先倒下</b>`;
     if (f.dead) return `<b class="lethal">${prefix}会被击倒</b>`;
-    return f.loss ? `<b class="loss">${prefix}失去 ${f.loss} 生命</b>` : `<b class="safe">${prefix}不会失血</b>`;
+    const later = [f.later.gust && `逆风失去 ${f.later.gust}`, f.later.poison && `中毒失去 ${f.later.poison}`].filter(Boolean);
+    const now = f.loss ? `失去 ${f.loss} 生命` : later.length ? '攻击不会失血' : '不会失血';
+    return `<b class="${f.loss || later.length ? 'loss' : 'safe'}">${prefix}${now}${later.length ? `，下回合开始再因${later.join('、')}` : ''}</b>`;
   }
 
   renderStrip() {
@@ -172,7 +174,7 @@ export class CombatView {
     const why = playBlocked(run, card), noMail = mailBlocked(run, card);
     const v = why ? null : previewAction(run, { type: 'play', uid: card.uid, target });
     el.innerHTML = `<div class="info"><h3>${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}<small>${cardCost(card)} 费${card.letter ? ' · 来信' : ''}</small><button class="more" data-do="cardInfo" aria-label="查看${def.name}详情">详情</button></h3>
-      <p>${textHtml(describe(card.id, card.up, liveContext(run, needsTarget(def) ? foe : null)))}</p>
+      <p class="cardtext">${textHtml(describe(card.id, card.up, liveContext(run, needsTarget(def) ? foe : null)))}</p>
       <p class="calc">${why || this.effectText(v)}</p></div>
       <div class="acts">${this.playButton('打出', why)}${btn('寄给明天', 'mail', { cls: 'mint', off: noMail })}${btn('收起', 'cancel', { cls: 'quiet' })}</div>`;
   }

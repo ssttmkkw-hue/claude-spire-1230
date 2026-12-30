@@ -8,6 +8,8 @@ import { shuffle } from './rng.js';
 export const LIMITS = { energy: 12, stat: 40, block: 999, poison: 999, hand: 10, plays: 30, atoms: 512, depth: 32 };
 export const ENEMY_GUST_ROUND = 16;
 export const PLAYER_GUST_TURN = 26;
+/** 第 26 回合起，玩家回合开始时因逆风失去的生命。 */
+export const gustLoss = turn => (turn >= PLAYER_GUST_TURN ? 2 * (turn - PLAYER_GUST_TURN + 1) : 0);
 
 /** 不合规则的输入，状态不会改变。 */
 export class RuleError extends Error {}
@@ -80,7 +82,7 @@ export class Battle {
     this.push({ t: 'turn', turn: c.turn });
     this.log(`第 ${c.turn} 回合开始`);
     if (c.turn === 1) this.emit('firstClear');
-    if (c.turn >= PLAYER_GUST_TURN) this.loseLife(2 * (c.turn - 25), '逆风');
+    if (gustLoss(c.turn)) this.loseLife(gustLoss(c.turn), '逆风');
     if (this.over) return;
     if (p.poison > 0) {
       const n = p.poison;
@@ -602,7 +604,7 @@ function previewCopy(run) {
   };
 }
 
-/** 推演“现在结束回合”后敌方整轮的结果，不包含下回合抽牌。 */
+/** 推演“现在结束回合”后敌方整轮的结果，并列出下回合开始时必定发生的失血。不包含下回合抽牌。 */
 export function forecast(run) {
   const copy = previewCopy(run);
   const x = new Battle(copy, { preview: true });
@@ -621,7 +623,10 @@ function finishForecast(x, hpBefore) {
     if (e.t === 'hurt' && e.who === 'p' && foes[e.by]) { foes[e.by].hits.push(e.dmg); foes[e.by].through += e.lost; }
     if (e.t === 'die' && foes[e.who]) foes[e.who].dies = true;
   }
-  return { loss: hpBefore - run.hp, dead: c.result === 'lose', win: c.result === 'win', foes };
+  // 下回合开始先结逆风，再结中毒，都绕过格挡，因此与敌方攻击分开列出。
+  const later = c.result ? { gust: 0, poison: 0 } : { gust: gustLoss(c.turn + 1), poison: c.player.poison };
+  const dead = c.result === 'lose' || (!c.result && run.hp <= later.gust + later.poison);
+  return { loss: hpBefore - run.hp, later, dead, win: c.result === 'win', foes };
 }
 
 /** 推演打出一张牌（或寄出、用药）后的可见变化。 */
@@ -645,6 +650,6 @@ export function previewAction(run, action) {
       return { uid: e.uid, lost: old.hp - e.hp, hp: e.hp, absorbed: old.block - e.block, dead: e.hp <= 0, vuln: e.vuln - old.vuln, weak: e.weak - old.weak };
     }),
   };
-  out.after = out.win ? { loss: 0, dead: false, win: true, foes: {} } : finishForecast(new Battle(previewCopy(copy), { preview: true }), copy.hp);
+  out.after = out.win ? { loss: 0, later: { gust: 0, poison: 0 }, dead: false, win: true, foes: {} } : finishForecast(new Battle(previewCopy(copy), { preview: true }), copy.hp);
   return out;
 }

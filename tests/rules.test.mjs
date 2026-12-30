@@ -260,6 +260,19 @@ test('逆风：第 16 轮敌人加力并计入意图，第 26 回合玩家失血
   eq(t.run.hp, 74); eq(t.c.turn, 26);
 });
 
+test('结束回合的推演另列下回合开始的中毒与逆风失血', () => {
+  const s = scene({ player: { poison: 3 }, foe: { move: 1 } });
+  const f = forecast(s.run);
+  eq(f.loss, 0); assert.deepEqual(f.later, { gust: 0, poison: 3 }); eq(f.dead, false);
+  s.end(); eq(s.run.hp, 76 - f.later.poison);
+  const boss = scene({ enemies: ['clockstag'], foe: { move: 1 } });
+  eq(forecast(boss.run).later.poison, 3, '敌人本轮新施加的中毒也算在内');
+  const d = scene({ turn: 26, player: { poison: 2 }, foe: { move: 1 }, run: { hp: 6 } });
+  const g = forecast(d.run);
+  assert.deepEqual(g.later, { gust: 4, poison: 2 }); eq(g.dead, true);
+  d.end(); eq(d.c.result, 'lose');
+});
+
 test('预览不改状态、不动随机数、不揭示抽牌', () => {
   const s = scene({ hand: ['goldwhistle', 'foldreply'], draw: ['longday', 'ribbon'], energy: 3, color: 2, relics: ['buoycup'] });
   const before = JSON.stringify(s.run);

@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { launch, serve } from './cdp.mjs';
 import { act, newRun } from '../../src/core/run.js';
+import { buildMap } from '../../src/core/map.js';
 import { CARDS } from '../../src/data/cards.js';
 import { EVENTS } from '../../src/data/events.js';
 import { POTIONS } from '../../src/data/potions.js';
@@ -34,6 +35,13 @@ async function audit(name) {
       if (el.matches('button:not(.foe .fig):not(.intent)') && (r.height < 43.5 || r.width < 40)) out.push('热区过小 ' + label + ' ' + r.width.toFixed() + '×' + r.height.toFixed());
     }
     const v = document.querySelector('.strip .info'); if (v && v.scrollWidth > v.clientWidth + 1) out.push('说明溢出');
+    // 双方的血条、状态签和意图互不重叠，也不被侧栏裁掉。
+    const stage = document.querySelector('.stage')?.getBoundingClientRect();
+    if (stage && !document.querySelector('dialog[open]')) {
+      const parts = [...document.querySelectorAll('.actor:not(.gone)')].map(a => [...a.querySelectorAll('.intent, .hpbar, .shield:not(.none), .chip')].map(x => [x, x.getBoundingClientRect()]));
+      parts.flat().forEach(([x, r]) => { if (r.left < stage.left - 1 || r.right > stage.right + 1 || r.bottom > stage.bottom + 1 || r.top < stage.top - 1) out.push('舞台裁切 ' + x.className + ' ' + x.textContent.trim()); });
+      parts.forEach((p, i) => parts.slice(i + 1).flat().forEach(([y, b]) => p.forEach(([x, r]) => { if (r.left < b.right - 1 && b.left < r.right - 1 && r.top < b.bottom - 1 && b.top < r.bottom - 1) out.push('舞台重叠 ' + x.textContent.trim() + ' / ' + y.textContent.trim()); })));
+    }
     for (const t of box.querySelectorAll('.card .ctext')) { const m = t.closest('.card').querySelector('.cmeta'), c = m.offsetParent ? m.getBoundingClientRect() : { top: t.closest('.card').getBoundingClientRect().bottom - 4 }; const r = document.createRange(); r.selectNodeContents(t); if (r.getBoundingClientRect().bottom > c.top + 6 && Math.abs(new DOMMatrix(getComputedStyle(t.closest('.card')).transform).b) < .001) out.push('牌文溢出 ' + t.textContent); }
     return [...new Set(out)]; })()`);
   assert.deepEqual(bad, [], `${name} 布局问题`);
@@ -141,6 +149,30 @@ try {
   await click(`.hand .card[data-uid="${uid}"]`); await click('.strip [data-do="cancel"]');
   assert.equal((await load()).rev, 2, '取消选牌不付费');
   report.push('连点结束回合、动画中刷新、取消选牌：通过');
+
+  // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
+  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 1, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
+  const enter = (type, act_, floor) => { const r = newRun({ seed: '8' }); r.act = act_; r.map = buildMap(act_); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
+  run = enter('shop', 1);
+  await put(run);
+  await click('[data-do="buyPotion"][data-index="0"]'); await audit('满槽替换');
+  await click('dialog [data-do="close"]');
+  assert.deepEqual(await load(), run, '取消替换不扣钱、不丢药');
+  await click('[data-do="buyPotion"][data-index="0"]'); await click('dialog [data-do="pickSlot"][data-slot="1"]');
+  let now = await load();
+  assert.equal(now.gold, 162); assert.deepEqual(now.potions, ['honeydew', run.shop.potions[0].id]);
+  await click('.top .slot[data-slot="0"]'); await click('dialog [data-do="dropPotion"]'); await click('dialog [data-do="sheetConfirm"]');
+  assert.deepEqual((await load()).potions, [null, run.shop.potions[0].id]);
+  run = enter('event', 1);
+  await put(run);
+  await click('[data-option="bottle"]'); await click('dialog [data-do="close"]');
+  assert.deepEqual(await load(), run, '取消买风瓶不扣钱');
+  await click('[data-option="bottle"]'); await click('dialog [data-do="pickPotion"][data-index="2"]'); await click('dialog [data-do="pickSlot"][data-slot="0"]');
+  now = await load();
+  assert.equal(now.gold, 165); assert.equal(now.potions[0], run.event.roll.potions[2]);
+  await put(run); await click('[data-do="leaveEvent"]');
+  assert.equal((await load()).gold, 200); assert.equal((await load()).phase, 'map');
+  report.push('满槽替换、取消交易、丢弃药水、买风瓶与无损离开：通过');
 
   // 四、损坏存档给出提示，且可以重新出发。
   await page.eval(`localStorage.setItem('fengji.run', '{"v":1,"run":{"v":1}}')`);
