@@ -1,5 +1,7 @@
-// 两个代理都只读玩家可见信息。规划代理用界面同款预览搜索出牌顺序，基线代理只看眼前伤害。
-// 除战斗内出牌外，两者的选路、交易与拿牌规则相同，便于对照。
+// 代理都只读玩家可见信息。规划代理用界面同款预览搜索出牌顺序，基线代理只看眼前伤害。
+// 除战斗内出牌外，选路、交易与拿牌规则相同，便于对照。
+// plan 与 base 是第 3 轮以来的历史对照，出牌逻辑不再改动。base 领取和购买药水，却从不使用，解读它的胜率时要记得这一点。
+// guard 是另加的对照：与 base 完全相同，只在结束回合会倒下、或残血时喝药。它的结果单独列出，不与 base 合并。
 import { CARDS } from '../src/data/cards.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { forecast, needsTarget, playBlocked, mailBlocked, previewAction } from '../src/core/combat.js';
@@ -84,12 +86,13 @@ export function planCombat(run) {
 
 // 同一份计划在状态未被他人改动时逐步执行，避免每步重算。
 let plan = { seq: [], seed: null, rev: -1 };
+const keyOf = run => `${run.runId}/${run.seed}/${run.char}/${run.diff}`;
 function nextCombatStep(run) {
   const { pending } = run.combat;
   if (pending) return { type: 'choose', uid: [...pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid };
-  if (!(plan.seed === run.runId + run.seed + run.char && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run), seed: run.runId + run.seed + run.char };
+  if (!(plan.seed === keyOf(run) && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run), seed: keyOf(run) };
   const [a, ...seq] = plan.seq;
-  plan = { seq, seed: run.runId + run.seed + run.char, rev: run.rev + 1 };
+  plan = { seq, seed: keyOf(run), rev: run.rev + 1 };
   return a;
 }
 
@@ -115,11 +118,29 @@ function baselineStep(run) {
   return mail ? { type: 'mail', uid: mail.uid } : { type: 'endTurn' };
 }
 
+/** 基本保命用药：残血先喝日蜜露；结束回合会倒下时，逐瓶试推演，用第一瓶能活下来的。 */
+function guardStep(run) {
+  const a = baselineStep(run), c = run.combat;
+  if (c.pending) return a;
+  const slots = run.potions.map((id, slot) => ({ id, slot })).filter(p => p.id && !POTIONS[p.id].blocked?.(run));
+  const sip = slots.find(p => p.id === 'honeydew');
+  if (sip && run.hp * 10 <= run.maxHp * 3) return { type: 'potion', slot: sip.slot };
+  if (a.type !== 'endTurn' || !forecast(run).dead) return a;
+  for (const { id, slot } of slots) for (const target of POTIONS[id].target ? c.enemies.filter(e => e.hp > 0).map(e => e.uid) : [undefined]) {
+    const move = { type: 'potion', slot, target }, v = previewAction(run, move);
+    if (!v.error && !v.after.dead) return move;
+  }
+  return a;
+}
+
 const worst = (run, mode) => run.deck.filter(c => !pickReason(mode, c, run)).sort((a, b) => score(a) - score(b) || a.uid - b.uid)[0];
 const forgePick = run => run.deck.filter(canUpgrade).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0];
 
-export const POLICIES = { plan: '规划代理', base: '基线代理' };
-export function decide(run, policy = 'plan') {
+export const POLICIES = { plan: '规划代理', base: '基线代理（不用药）', guard: '基线代理＋保命用药' };
+/** 没有指明时跑的两种历史对照。 */
+export const CLASSIC = ['plan', 'base'];
+/** opt 只供消融实验：beacon 指定航标取舍次序，charter 固定委托种类。不给时与历史代理相同。 */
+export function decide(run, policy = 'plan', opt = {}) {
   switch (run.phase) {
     case 'map': {
       // 比较每个落脚点后面最好的一条路线。血量足就多打精英，不足就绕开；委托仍可完成时加分。
@@ -129,9 +150,9 @@ export function decide(run, policy = 'plan') {
       const best = reachable(run).map(id => [rate(id), id]).sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]))[0];
       return { type: 'travel', node: best[1] };
     }
-    case 'charter': return { type: 'charter', kind: run.act < 3 ? 'gold' : 'plain' };
+    case 'charter': return { type: 'charter', kind: opt.charter || (run.act < 3 ? 'gold' : 'plain') };
     case 'delivery': return run.charter.state === 'ready' ? { type: 'deliver', uid: charterTargets(run).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0].uid } : { type: 'leaveDelivery' };
-    case 'combat': return policy === 'base' ? baselineStep(run) : nextCombatStep(run);
+    case 'combat': return policy === 'base' ? baselineStep(run) : policy === 'guard' ? guardStep(run) : nextCombatStep(run);
     case 'reward': {
       const r = run.reward;
       if (r.potion && run.potions.includes(null)) return { type: 'takePotion' };
@@ -140,7 +161,7 @@ export function decide(run, policy = 'plan') {
         return ranked[0][0] >= (run.deck.length > 17 ? 6 : 4) ? { type: 'takeCard', index: ranked[0][1] } : { type: 'skipCard' };
       }
       if (r.relics.length) {
-        const order = ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'];
+        const order = opt.beacon || ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'];
         const i = r.relics.map((id, k) => [order.indexOf(id), k]).sort((a, b) => a[0] - b[0])[0][1];
         return { type: 'takeRelic', index: i };
       }

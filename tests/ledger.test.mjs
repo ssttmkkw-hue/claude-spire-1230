@@ -11,7 +11,7 @@ const dir = new URL('./replays/', import.meta.url);
 for (const file of readdirSync(dir).filter(f => f.endsWith('.json'))) {
   test(`账本：${file}`, () => {
     const saved = JSON.parse(readFileSync(new URL(file, dir)));
-    let run = newRun({ seed: saved.seed, char: saved.char }), checked = 0;
+    let run = newRun({ seed: saved.seed, char: saved.char, diff: saved.diff }), checked = 0;
     for (const a of saved.actions) {
       const r = act(run, a);
       assert.ok(r.ok, r.error);

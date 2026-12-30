@@ -18,15 +18,15 @@ const root = fileURLToPath(new URL('../../', import.meta.url)), shots = process.
 if (shots) await mkdir(shots, { recursive: true });
 const only = process.env.ONLY?.split(',').map(Number), part = n => !only || only.includes(n);
 const site = await serve(root), page = await launch(), click = s => page.click(s), perform = performer(page), report = [];
-const load = () => page.eval('JSON.parse(localStorage.getItem("fengji.run"))?.run ?? null');
+const load = () => page.eval('__run()');
 const snap = async name => { if (shots) await writeFile(`${shots}/${name}.png`, await page.shot()); };
-const rev = n => page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${n}`);
+const rev = n => page.wait(`__run()?.rev === ${n}`);
 const idle = () => page.wait('!window.__app.combat.playing');
 const prefs = p => page.eval(`localStorage.setItem('fengji.prefs', '${JSON.stringify({ helped: true, ...p })}')`);
 const peek = expr => page.eval(`(() => { const { app, combat, input } = window.__app; return ${expr}; })()`);
 const hook = () => page.eval(`import('./src/ui/app.js').then(m => { window.__app = m; })`);
 const reload = async () => { await page.reload(); await hook(); };
-const put = async (run, p = null) => { assert.equal(validateRun(run), null, '测试局面本身要能通过存档校验'); if (p) await prefs(p); await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 4, meta: {}, run }))})`); await reload(); await click('[data-do="continue"]'); await page.wait('!document.querySelector(".hand .deal")'); };
+const put = async (run, p = null) => { assert.equal(validateRun(run), null, '测试局面本身要能通过存档校验'); if (p) await prefs(p); await page.eval(`__put(${JSON.stringify(run)})`); await reload(); await click('[data-do="continue"]'); await page.wait('!document.querySelector(".hand .deal")'); };
 /** 没有残留：时间线清空，页面上没有替身、碎屑、飘字和遮片。 */
 const clean = async name => {
   await page.wait('!window.__app.combat.playing && window.__app.combat.debris === 0 && !document.querySelector("#veil").className', 4000).catch(() => {});

@@ -112,4 +112,9 @@ export function formula(id, up, live) {
   return [...new Set(out)];
 }
 
+/** 一项敌方行动的中文写法。 */
+export function moveText(op) {
+  return { charge: () => '蓄势，下一次必定打出后面的攻击', atk: () => `攻击 ${op.n}${op.t > 1 ? ` × ${op.t}` : ''}`, block: () => `格挡 ${op.n}`, str: () => `力量 +${op.n}`, weak: () => `给你虚弱 ${op.n}`, vuln: () => `给你易伤 ${op.n}`, poison: () => `给你中毒 ${op.n}` }[op.op]();
+}
+
 export const plainText = parts => parts.map(p => (typeof p === 'string' ? p : p.s ?? p.live ?? p.v)).join('');

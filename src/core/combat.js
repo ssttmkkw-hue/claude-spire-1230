@@ -3,6 +3,7 @@ import { BLOOM, CARDS, CHARACTERS, val, valsOf } from '../data/cards.js';
 import { RELICS } from '../data/relics.js';
 import { POTIONS } from '../data/potions.js';
 import { ENEMIES, moveOf, movesOf, phaseLine } from '../data/enemies.js';
+import { foeHp } from '../data/diffs.js';
 import { shuffle } from './rng.js';
 
 export const LIMITS = { energy: 12, stat: 40, block: 999, poison: 999, hand: 10, plays: 30, atoms: 512, depth: 32 };
@@ -68,7 +69,7 @@ export class Battle {
       energy: 0, color: 0, buds: 0, pending: null,
       hand: [], draw: [], discard: [], exhaust: [], limbo: [], powers: [], envelope: null,
       enemies: enemyIds.map(id => ({
-        uid: run.nextUid++, id, hp: ENEMIES[id].hp, maxHp: ENEMIES[id].hp,
+        uid: run.nextUid++, id, diff: run.diff, hp: foeHp(ENEMIES[id].hp, run.diff), maxHp: foeHp(ENEMIES[id].hp, run.diff),
         block: 0, str: 0, weak: 0, vuln: 0, vulnFresh: false, poison: 0, move: 0, phase: 0, pending: false,
       })),
       t: {}, n: { receives: 0, mails: 0, powers: 0, plays: 0, letters: 0, blooms: 0, taken: 0, healed: 0 },

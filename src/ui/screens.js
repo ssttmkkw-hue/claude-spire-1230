@@ -2,26 +2,30 @@
 import { CHARACTERS } from '../data/cards.js';
 import { ENEMIES, ENEMY_LIST } from '../data/enemies.js';
 import { EVENTS } from '../data/events.js';
-import { CHARTERS, NODE } from '../data/acts.js';
-import { nodeById, reachable } from '../core/map.js';
+import { CHARTERS, CHARTER_FLOOR, NODE } from '../data/acts.js';
+import { DIFFS, startGold } from '../data/diffs.js';
+import { nodeById, reachable, routesFrom } from '../core/map.js';
 import { MIN_DECK, optionBlocked, removePrice, sleepAmount, canUpgrade, charterOpen, charterMet, charterTargets } from '../core/run.js';
 import { foesOf, postcard } from '../core/postcard.js';
 import { ACTORS } from '../art/actors.js';
 import { harbor, SCENES, VIGNETTES } from '../art/scenes.js';
 import { icon, nodeIcon, potionIcon, relicIcon } from '../art/icons.js';
-import { ACTS, CARDS, POTIONS, RELICS, btn, muteBtn, cardHtml, charterTag, esc, relicImpact, sortDeck, topbar } from './view.js';
+import { nextTip } from './guide.js';
+import { ACTS, CARDS, POTIONS, RELICS, btn, coachHtml, shared, muteBtn, cardHtml, charterTag, esc, relicImpact, sortDeck, topbar } from './view.js';
 
 const frame = (run, cls, body, opts) => `<main class="screen page ${cls} act${run.act}"><div class="backdrop" data-scene="act${run.act}">${SCENES[run.act]}</div>${topbar(run, opts)}<div class="body">${body}</div></main>`;
 
 export function title(app) {
   const saved = app.saved;
-  const go = saved?.run && !saved.run.result;
+  const go = saved?.run && !saved.run.result, r = saved?.run;
   return `<main class="screen title"><div class="backdrop">${harbor(0)}</div>
     <h1><span>风寄晴屿</span><small>把今天用不上的，寄给明天</small></h1>
     <nav class="corner">${muteBtn()}<button class="tool" data-do="settings" aria-label="声音与动画设置">${icon('gear')}</button></nav>
     <div class="ticket"><p class="no">晴邮局 · 末班夜航</p>
       ${saved?.error ? `<p class="warn">上次的航程读不出来：${esc(saved.error)}。原存档会保留到你重新出发为止。</p>` : ''}
-      ${go ? `${btn('继续航程', 'continue', { cls: 'gold big' })}<p class="sub">${CHARACTERS[saved.run.char].name}，${ACTS[saved.run.act - 1].name}${saved.run.floor ? `第 ${saved.run.floor} 层` : '起点'}，生命 ${saved.run.hp}/${saved.run.maxHp}${saved.migrated ? '。旧版航程已补齐，可以接着走' : ''}</p>` : ''}
+      ${saved?.recovered ? `<p class="warn">最新的一份存档读不出来（${esc(saved.recovered)}），已换用${saved.recovered === '有效标记读不出来' ? '找到的最近一份' : '同一航程的上一份'}。</p>` : ''}
+      ${shared.unsaved ? '<p class="warn">浏览器没有保存最近的进度，刷新或关闭页面后会丢失。</p>' : ''}
+      ${go ? `${btn('继续航程', 'continue', { cls: 'gold big' })}<p class="sub">${CHARACTERS[r.char].name}，${DIFFS[r.diff].name}，${ACTS[r.act - 1].name}${r.floor ? `第 ${r.floor} 层` : '起点'}，生命 ${r.hp}/${r.maxHp}${saved.migrated ? '。旧版航程已补齐，可以接着走' : ''}</p>` : ''}
       ${btn('新的航程', 'select', { cls: go ? 'big' : 'gold big' })}
       ${saved?.run?.result ? btn('看看上次的明信片', 'continue', { cls: 'quiet' }) : ''}
       ${btn('航海小抄', 'help', { cls: 'quiet' })}
@@ -35,11 +39,11 @@ export function select(app) {
     <div class="crew" role="group" aria-label="选择送信人">${Object.values(CHARACTERS).map(k => `<button class="mate" data-do="pickChar" data-char="${k.id}" aria-pressed="${k.id === c.id}"><span class="face">${ACTORS[k.id]}</span><b>${k.name}</b><small>${k.title}</small></button>`).join('')}</div>
     <div class="dossier"><div class="portrait">${ACTORS[c.id]}</div><div class="bio">
       <h2>${c.name}<small>${c.title}</small></h2><p>${c.intro}</p>
-      <ul class="facts"><li>${icon('hp')}生命 <b>${c.hp}</b></li><li>${icon('gold')}金币 <b>88</b></li><li>${icon('deck')}起始牌 <b>${c.deck.length}</b></li></ul>
+      <ul class="facts"><li>${icon('hp')}生命 <b>${c.hp}</b></li><li>${icon('gold')}金币 <b>${startGold(app.diff)}</b></li><li>${icon('deck')}起始牌 <b>${c.deck.length}</b></li></ul>
       <div class="row">${relicIcon(c.relic)}<div><b>${r.name}</b><p>${r.text}</p></div></div>
       <div class="row">${icon(c.res.key)}<div><b>${c.res.name}</b><p>${c.res.text}</p></div></div>
       ${btn('查看起始牌组', 'viewStarter', { cls: 'quiet' })}
-      <p class="mode"><b>顺风</b>标准难度，敌人与奖励按原定数值。</p>
+      <div class="diffs" role="group" aria-label="难度">${Object.values(DIFFS).map(d => `<button class="diff" data-do="pickDiff" data-diff="${d.id}" aria-pressed="${d.id === app.diff}"><b>${d.name}</b><span>${d.text}</span></button>`).join('')}<small>三档都不会根据胜负暗中调整。抽牌、海图和奖励的随机结果只由种子决定。</small></div>
       <label class="seed">航线种子<input id="seed" maxlength="24" autocomplete="off" spellcheck="false" value="${esc(app.seedDraft)}"><small>相同种子遇到相同的随机结果。清空则随机生成。</small></label>
       ${btn('启航', 'begin', { cls: 'gold big' })}
     </div></div></div></main>`;
@@ -67,16 +71,28 @@ export function mapPanel(run, picked, readonly) {
     ${Array.from({ length: 10 }, (_, i) => `<i class="floor" style="top:${y(i + 1)}px">${i + 1}</i>`).join('')}</div>`;
 }
 
+/** 从某处走到第 9 层，各类节点最少和最多会遇到几处。用来比较眼下看起来一样的岔路。 */
+export function prospect(run, node) {
+  const routes = routesFrom(run.map, node.next.map(id => nodeById(run.map, id))).map(r => r.filter(n => n.floor < CHARTER_FLOOR));
+  if (!routes.length || !routes[0].length) return '';
+  return Object.keys(NODE).filter(t => t !== 'boss').map(t => {
+    const n = routes.map(r => r.filter(k => k.type === t).length), lo = Math.min(...n), hi = Math.max(...n);
+    return hi ? `<li class="${t}">${nodeIcon(t)}${NODE[t].name} <b>${lo === hi ? hi : `${lo} 至 ${hi}`}</b></li>` : '';
+  }).join('');
+}
+
 export function map(run, app) {
   const id = app.pickedNode, node = id && nodeById(run.map, id), can = id && reachable(run).includes(id), a = ACTS[run.act - 1];
   const ch = run.charter, open = charterOpen(run), pending = ch?.state === 'open' && open && !charterMet(ch);
   const info = node
     ? `<h2>${nodeIcon(node.type)}第 ${node.floor} 层 · ${NODE[node.type].name}</h2><p>${NODE[node.type].hint}</p>
       <p class="after">${node.next.length ? `之后可到：${node.next.map(n => NODE[nodeById(run.map, n).type].name).join('、')}` : '这是本幕的终点'}</p>
+      ${can && prospect(run, node) ? `<ul class="prospect" aria-label="之后到第 9 层还会遇到">${prospect(run, node)}</ul>` : ''}
       ${can && pending ? `<p class="outlook ${charterOpen(run, [id]) ? 'yes' : 'no'}">${charterOpen(run, [id]) ? `走这里，${CHARTERS[ch.kind].name}委托仍能完成` : `走这里就赶不上${CHARTERS[ch.kind].name}委托了`}</p>` : ''}
       ${can ? btn('驶向这里', 'travel', { cls: 'gold big' }) : `<p class="dimtext">${run.path.some(p => p.id === id) ? '已经走过。' : '从现在的位置还到不了。'}</p>`}`
     : `<h2>${a.name}</h2><p>${a.line}</p><p class="after">选一个亮起的落脚点，看清后续再出发。启航后不能回头。</p>`;
-  return frame(run, 'mapscreen', `<div class="maplayout"><div class="scroller" tabindex="-1">${mapPanel(run, id)}</div><aside class="panel mapinfo" aria-live="polite">${info}${charterTag(run, open)}</aside></div>`, { map: false });
+  const lesson = app.prefs.helped ? null : nextTip(run, app.prefs.seen);
+  return frame(run, 'mapscreen', `<div class="maplayout"><div class="scroller" tabindex="-1">${mapPanel(run, id)}</div><aside class="panel mapinfo" aria-live="polite">${lesson && !node ? coachHtml(lesson) : ''}${info}${charterTag(run, open)}</aside></div>`, { map: false });
 }
 
 /** 每幕开始先看海图，再从两封委托里选一封。 */
@@ -97,8 +113,8 @@ export function delivery(run) {
     <footer>${ready ? btn(`选一张牌升级（可选 ${charterTargets(run).length} 张）`, 'deliver', { cls: 'gold big' }) : btn('去吊床那边', 'leaveDelivery', { cls: 'gold big' })}</footer></div>`);
 }
 
-export function reward(run) {
-  const r = run.reward;
+export function reward(run, app) {
+  const r = run.reward, lesson = !app || app.prefs.helped ? null : nextTip(run, app.prefs.seen);
   const rows = [`<div class="gain">${icon('gold')}<b>得到 ${r.gold} 金</b>${r.relicGold ? `<small>遗物已集齐，其中 ${r.relicGold} 金为补偿</small>` : ''}</div>`];
   // 首领奖励分两步：先定稀有牌，再看航标对新牌组的影响。
   const boss = r.kind === 'boss', cards = [], relics = [];
@@ -117,7 +133,7 @@ export function reward(run) {
   } else cards.push(`<p class="tick">${r.cardDone === 'skip' ? '没有拿牌，牌组保持精简' : `“${CARDS[r.cardDone].name}”已加入牌组`}</p>`);
   rows.push(...cards, ...(boss ? relics : []));
   const left = !!(r.cards || r.relics.length || r.potion);
-  return frame(run, 'reward', `<div class="panel wide"><header class="head"><h1>${r.kind === 'boss' ? `${ACTS[run.act - 1].station}重新转动` : '拦路的幻兽退开了'}</h1></header>${rows.join('')}<footer>${btn('本场战斗记录', 'log', { cls: 'quiet' })}${btn(left ? '离开，剩下的不要了' : '继续航行', 'leaveReward', { cls: left ? '' : 'gold big' })}</footer></div>`);
+  return frame(run, 'reward', `<div class="panel wide"><header class="head"><h1>${r.kind === 'boss' ? `${ACTS[run.act - 1].station}重新转动` : '拦路的幻兽退开了'}</h1></header>${lesson ? coachHtml(lesson) : ''}${rows.join('')}<footer>${btn('本场战斗记录', 'log', { cls: 'quiet' })}${btn(left ? '离开，剩下的不要了' : '继续航行', 'leaveReward', { cls: left ? '' : 'gold big' })}</footer></div>`);
 }
 
 const price = (run, item) => `<span class="price${run.gold < item.price ? ' poor' : ''}">${icon('gold')}${item.price}${item.sale ? '<i>七折</i>' : ''}</span>`;
@@ -168,8 +184,8 @@ export function over(run, meta) {
   const path = [1, 2, 3].map(n => [n, run.path.filter(p => p.act === n)]).filter(([, l]) => l.length);
   return `<main class="screen over ${win ? 'win' : 'lose'}"><div class="backdrop">${harbor(win ? 3 : run.act - 1)}</div><div class="body">${win ? '<p class="cheer">归航<small>风站一座接一座亮了起来</small></p>' : ''}
     <article class="postcard"><div class="pc-text"><p class="no">${win ? '归航明信片' : '未寄达的明信片'}</p><h1>${win ? '三座风站都亮了' : '船先靠岸歇一歇'}</h1>${postcard(run).map(l => `<p>${esc(l)}</p>`).join('')}<p class="sign">${CHARACTERS[run.char].name}　${win ? '写于晴屿的清晨' : `写于${ACTS[run.act - 1].name}第 ${run.floor} 层`}</p></div>
-      <div class="pc-side"><div class="postmark">${icon('letter')}<span>${win ? '已归航' : '待续寄'}</span></div><dl><dt>用时</dt><dd>约 ${mins} 分钟</dd><dt>走到</dt><dd>第 ${run.act} 幕第 ${run.floor} 层</dd><dt>战斗</dt><dd>胜 ${s.wins} 场</dd><dt>寄信</dt><dd>寄出 ${s.mails} 封，收到 ${s.receives} 封</dd><dt>种子</dt><dd class="seedval">${esc(run.seed)}</dd></dl></div></article>
-    <div class="acts">${btn('换一片云海', 'select', { cls: 'gold big' })}${btn('同一种子再来', 'retry')}${btn('回到标题', 'title', { cls: 'quiet' })}</div>
+      <div class="pc-side"><div class="postmark">${icon('letter')}<span>${win ? '已归航' : '待续寄'}</span></div><dl><dt>难度</dt><dd>${DIFFS[run.diff].name}</dd><dt>用时</dt><dd>约 ${mins} 分钟</dd><dt>走到</dt><dd>第 ${run.act} 幕第 ${run.floor} 层</dd><dt>战斗</dt><dd>胜 ${s.wins} 场</dd><dt>寄信</dt><dd>寄出 ${s.mails} 封，收到 ${s.receives} 封</dd><dt>种子</dt><dd class="seedval">${esc(run.seed)}</dd></dl></div></article>
+    <div class="acts">${btn('换一片云海', 'select', { cls: 'gold big' })}${btn(`同一种子再来（${DIFFS[run.diff].name}）`, 'retry')}${btn('回到标题', 'title', { cls: 'quiet' })}</div>
     <section class="panel wide">
       ${!win && hit ? `<h2>最后一次失血</h2><p>第 ${hit.turn} 回合，${esc(hit.source)}造成 ${hit.dmg} 点${hit.absorbed ? `，格挡吸收 ${hit.absorbed}` : ''}，失去 ${hit.lost} 生命。</p>` : ''}
       ${run.lastLog.length ? btn('最后一场战斗记录', 'log', { cls: 'quiet' }) : ''}

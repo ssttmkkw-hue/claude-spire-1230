@@ -18,6 +18,12 @@ export async function serve(root) {
 // 被信号终止时也要走退出流程，否则会留下没人管的 Chrome。
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(130));
 
+/** 页面里读写存档的小工具：__run 读当前有效的航程，__put 直接放进一份局面，__disk 是全部存档键的原文。 */
+const DISK = `(() => { const KEYS = ['fengji.helm', 'fengji.slot.a', 'fengji.slot.b', 'fengji.run'], ls = () => localStorage;
+  window.__run = () => { const p = JSON.parse(ls().getItem('fengji.helm') || 'null'), t = p?.slot ? ls().getItem('fengji.slot.' + p.slot) : p ? null : ls().getItem('fengji.run'); return t ? JSON.parse(t).run : null; };
+  window.__put = run => { for (const k of KEYS) ls().removeItem(k); ls().setItem('fengji.slot.a', JSON.stringify({ v: run.v, runId: run.runId, seq: 1, rev: run.rev, done: !!run.result, meta: {}, run })); ls().setItem('fengji.helm', JSON.stringify({ slot: 'a', runId: run.runId, seq: 1, done: !!run.result, by: 'test' })); };
+  window.__disk = () => JSON.stringify(KEYS.map(k => ls().getItem(k))); })();`;
+
 /** 机器繁忙、线程配额用尽时 Chrome 会启动失败，隔一会儿再试。 */
 export async function launch(tries = 5) {
   for (;;) {
@@ -68,6 +74,7 @@ async function start() {
       if (m.method === 'Network.requestWillBeSent') page.requests.push(m.params.request.url);
     });
     for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cmd(`${d}.enable`);
+    await cmd('Page.addScriptToEvaluateOnNewDocument', { source: DISK });
     page.sleep = ms => new Promise(r => setTimeout(r, ms));
     page.eval = async expr => {
       const r = await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });

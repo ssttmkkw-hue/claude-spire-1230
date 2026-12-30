@@ -1,3 +1,5 @@
+import { foeAtk } from './diffs.js';
+
 // 行动谱：每个内层数组是一整个意图，循环执行。phase 为首领半血后的第二套循环。
 const atk = (n, t = 1) => ({ op: 'atk', n, t });
 const block = n => ({ op: 'block', n });
@@ -63,8 +65,18 @@ export const GROUPS = {
   2: [['parasoldeer'], ['jadebox'], ['dewweaver', 'nightbloom'], ['dewweaver', 'dewweaver']],
   3: [['glassotter'], ['daysketcher'], ['lightfin', 'silkmoth'], ['lightfin', 'lightfin']],
 };
-/** 当前阶段的循环。 */
-export const movesOf = e => (e.phase ? ENEMIES[e.id].phase : ENEMIES[e.id]).moves;
+/** 某只敌人在给定难度下的一段循环，每段基础攻击已按难度修正。同一段只算一次。 */
+const tables = new Map();
+export function movesFor(id, phase, diff) {
+  const key = `${id}/${phase ? 1 : 0}/${diff}`;
+  if (!tables.has(key)) {
+    const { moves } = phase ? ENEMIES[id].phase : ENEMIES[id];
+    tables.set(key, moves.map(m => m.map(op => (op.op === 'atk' ? { ...op, n: foeAtk(op.n, diff) } : op))));
+  }
+  return tables.get(key);
+}
+/** 当前阶段的循环。难度记在敌人身上，意图、蓄势预告、详情与执行读的都是同一张表。 */
+export const movesOf = e => movesFor(e.id, e.phase, e.diff);
 export const moveOf = e => movesOf(e)[e.move];
 /** 转阶段阈值：最大生命的一半向下取整。 */
 export const phaseLine = e => Math.floor(e.maxHp / 2);

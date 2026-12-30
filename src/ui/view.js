@@ -19,12 +19,14 @@ const HOLES = { common: 1, fine: 2, rare: 3 };
 const rarityMark = r => (r === 'basic' ? '<i class="office"></i>' : '<i class="hole"></i>'.repeat(HOLES[r] || 0));
 export const cardName = c => `${CARDS[c.id].name}${c.up ? '（已升级）' : ''}`;
 
-/** 界面共用的小状态，由 app 维护。 */
-export const shared = { muted: false };
+/** 界面共用的小状态，由 app 维护。unsaved 表示这一页的进度没能写进存档。 */
+export const shared = { muted: false, unsaved: false };
+/** 引导条：一句话，加“知道了”和“跳过引导”。 */
+export const coachHtml = tip => `<div class="coach" data-tip="${tip.id}"><p>${esc(tip.text)}</p><div class="acts">${btn('知道了', 'tipNext', { cls: 'mint' })}${btn('跳过引导', 'tipSkip', { cls: 'quiet' })}</div></div>`;
 export const muteBtn = () => `<button class="tool mute" data-do="mute" aria-pressed="${shared.muted}" aria-label="${shared.muted ? '声音已关，点按打开' : '声音已开，点按静音'}">${icon(shared.muted ? 'mute' : 'sound')}</button>`;
 
 /** 能在重绘后再次找到同一个控件的选择器。 */
-const KEYS = ['uid', 'index', 'node', 'pile', 'slot', 'option', 'kind', 'char', 'relic', 'term', 'motion'];
+const KEYS = ['uid', 'index', 'node', 'pile', 'slot', 'option', 'kind', 'char', 'relic', 'term', 'motion', 'diff'];
 export const focusKey = el => (el?.dataset?.do ? `[data-do="${el.dataset.do}"]${KEYS.filter(k => k in el.dataset).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('')}` : null);
 /** 局部重绘前记住焦点，重绘后放回原来的控件。 */
 export function holdFocus(root, fn) {
@@ -61,9 +63,9 @@ export function cardLabel(card, live) {
 }
 export const cardClass = card => `card t-${CARDS[card.id].type} r-${CARDS[card.id].rarity}${card.up ? ' up' : ''}`;
 /** attrs 为空时渲染成静态牌。 */
-export function cardHtml(card, attrs = '', { disabled = null, extra = '' } = {}) {
+export function cardHtml(card, attrs = '', { disabled = null, extra = '', live = null } = {}) {
   const tag = attrs ? 'button' : 'div';
-  return `<${tag} class="${cardClass(card)}${disabled ? ' off' : ''}" ${attrs} ${attrs ? `aria-label="${esc(cardLabel(card))}${disabled ? `，${esc(disabled)}` : ''}"` : ''} ${disabled ? 'aria-disabled="true"' : ''}>${cardFace(card)}${extra}</${tag}>`;
+  return `<${tag} class="${cardClass(card)}${disabled ? ' off' : ''}" ${attrs} ${attrs ? `aria-label="${esc(cardLabel(card, live))}${disabled ? `，${esc(disabled)}` : ''}"` : ''} ${disabled ? 'aria-disabled="true"' : ''}>${cardFace(card, live)}${extra}</${tag}>`;
 }
 
 export const btn = (label, act, { cls = '', off = null, data = '' } = {}) =>
@@ -83,7 +85,7 @@ export function topbar(run, { map = true } = {}) {
     <button class="relicbag" data-do="relics" aria-label="查看 ${run.relics.length} 件遗物">${run.relics.length ? relicIcon(run.relics[0].id) : ""}<b>${run.relics.length}</b></button>
     <nav>${map ? `<button class="tool" data-do="viewMap" aria-label="查看航线">${icon('map')}</button>` : ''}
     <button class="tool" data-do="viewDeck" aria-label="查看牌组，共 ${run.deck.length} 张">${icon('deck')}<b>${run.deck.length}</b></button>
-    ${muteBtn()}<button class="tool" data-do="menu" aria-label="菜单">${icon('menu')}</button></nav>
+    ${muteBtn()}<button class="tool${shared.unsaved ? ' unsaved' : ''}" data-do="menu" aria-label="菜单${shared.unsaved ? '，进度没能存档' : ''}">${icon('menu')}</button></nav>
   </header>`;
 }
 
@@ -114,7 +116,10 @@ export function charterTag(run, open) {
   return `<div class="charter ${ch.kind}${ch.state === 'open' && !open && n < def.need ? ' lost' : ''}"><b>${def.name}</b><strong>${word}</strong><p>${def.goal}</p></div>`;
 }
 export const potionRow = id => `<div class="row">${potionIcon(id)}<div><b>${POTIONS[id].name}</b><p>${POTIONS[id].text}</p></div></div>`;
-export const glossary = (filter = null) => `<dl class="gloss">${Object.entries(GLOSSARY).filter(([k]) => !filter || filter.includes(k)).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+/** 词语按钮：点开看释义，战斗中还会写明当前层数与剩余次数。 */
+export const word = k => `<button class="kw" data-do="term" data-term="${k}" aria-label="查词：${k}">${k}</button>`;
+/** 词语表。link 为真时每个词都能点开；悬停说明里不能点，只列文字。 */
+export const glossary = (filter = null, link = false) => `<dl class="gloss${link ? ' links' : ''}">${Object.entries(GLOSSARY).filter(([k]) => !filter || filter.includes(k)).map(([k, v]) => `<dt>${link ? word(k) : k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 export const keywordsOf = card => {
   const t = plainText(describe(card.id, card.up)) + (card.letter ? '来信' : '');
   return Object.keys(GLOSSARY).filter(k => t.includes(k));

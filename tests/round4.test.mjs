@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { act, newRun } from '../src/core/run.js';
+import { act, newRun, SAVE_VERSION } from '../src/core/run.js';
 import { forecast, previewAction, splitDamage } from '../src/core/combat.js';
 import { describe, formula, liveContext, plainText } from '../src/core/describe.js';
 import { templateMap } from '../src/core/map.js';
@@ -36,15 +36,15 @@ test('P0-01 旧页面不能覆盖新进度、已结算的航程和别的航程',
   b.adopt(b.load());
   const ahead = ok(start, { type: 'charter', kind: 'plain' });
   eq(a.save(ahead), true); eq(a.save(ok(ahead, { type: 'travel', node: '1-1-m' })), true, '同一页面可以连续写');
-  const kept = disk.getItem('fengji.run');
-  eq(b.save(ok(start, { type: 'charter', kind: 'gold' })), false); eq(b.blocked.kind, 'newer'); eq(disk.getItem('fengji.run'), kept);
+  const all = () => ['fengji.helm', 'fengji.slot.a', 'fengji.slot.b'].map(k => disk.getItem(k)).join('|'), kept = all();
+  eq(b.save(ok(start, { type: 'charter', kind: 'gold' })), false); eq(b.blocked.kind, 'newer'); eq(all(), kept);
   a.save(ok(start, { type: 'abandon' }));
   eq(b.conflict().kind, 'over'); eq(b.save(start), false); eq(b.load().run.result, 'lose', '结算后不能复活');
   a.save(newRun({ seed: 'tab2', runId: 'two' }));
   eq(b.conflict().kind, 'other'); eq(b.save(start), false);
   b.adopt(b.load()); eq(b.conflict(), null); eq(b.save(ok(b.load().run, { type: 'charter', kind: 'gold' })), true, '重新读取后可以继续');
   eq(a.conflict().kind, 'newer');
-  a.clear(); eq(b.conflict().kind, 'cleared'); eq(b.save(start), false); eq(disk.getItem('fengji.run'), null);
+  a.clear(); eq(b.conflict().kind, 'cleared'); eq(b.save(start), false); eq(b.load(), null);
 });
 
 test('P0-01 写入失败时不误报冲突，本页可以继续', () => {
@@ -89,7 +89,7 @@ test('P0-02 损坏的字段逐一被拒绝，标题页照常渲染', () => {
       const disk = storage(), text = JSON.stringify({ v: 4, meta: {}, run: bad });
       disk.setItem('fengji.run', text);
       const saved = new Store(disk).load();
-      assert.ok(saved.error && saved.text === text, name);
+      assert.ok(saved.error && saved.texts[0] === text, name);
       assert.match(title({ saved }), /读不出来/);
       eq(disk.getItem('fengji.run'), text, '原文保留');
     }
@@ -117,7 +117,7 @@ test('旧版本真实存档：迁移后有效，且能继续走下去', () => {
   const saves = JSON.parse(readFileSync(new URL('./fixtures/old-saves.json', import.meta.url), 'utf8'));
   for (const [name, old] of Object.entries(saves)) {
     const text = JSON.stringify(old), run = migrateRun(old);
-    eq(validateRun(run), null, name); eq(JSON.stringify(old), text, '不改原文'); eq(run.v, 4);
+    eq(validateRun(run), null, name); eq(JSON.stringify(old), text, '不改原文'); eq(run.v, SAVE_VERSION);
     if (run.phase === 'combat') ok(run, run.combat.pending ? { type: 'choose', uid: run.combat.pending.hand[0].uid } : { type: 'endTurn' });
     if (run.phase === 'over') { no(run, { type: 'abandon' }); assert.ok(postcard(run).length >= 3); }
     if (run.phase === 'reward') ok(run, { type: 'leaveReward' });

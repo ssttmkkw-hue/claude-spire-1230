@@ -13,44 +13,19 @@ import { POTIONS } from '../../src/data/potions.js';
 import { needsTarget } from '../../src/core/combat.js';
 import { decide } from '../agent.mjs';
 import { performer } from './perform.mjs';
+import { auditor } from './audit.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const fast = process.argv.includes('--fast'), shots = process.argv.slice(2).find(a => !a.startsWith('--'));
 if (shots) await mkdir(shots, { recursive: true });
 const site = await serve(root), page = await launch();
-const load = () => page.eval('JSON.parse(localStorage.getItem("fengji.run"))?.run ?? null');
+const load = () => page.eval('__run()');
 const snap = async name => { if (shots) { await page.sleep(350); await writeFile(`${shots}/${name}.png`, await page.shot()); } };
 const idle = () => page.wait('document.querySelector("#app").getAttribute("aria-busy") !== "true"');
 const click = s => page.click(s);
 const seen = new Set();
 
-/** 页面不横向溢出，关键按钮不出屏、触控热区不小于 44。 */
-async function audit(name) {
-  const bad = await page.eval(`(() => { const out = [], W = innerWidth, H = innerHeight;
-    if (document.documentElement.scrollWidth > W || document.documentElement.scrollHeight > H + 1) out.push('整页溢出');
-    const box = document.querySelector('dialog[open]') || document.querySelector('#app');
-    for (const el of box.querySelectorAll('.btn, .mate, .tool, .slot, .mailbox, .piles button, .foe .fig, .pick, .option, .bars, .intent')) {
-      const r = el.getBoundingClientRect(); if (!r.width || getComputedStyle(el).visibility === 'hidden') continue;
-      const label = el.className + ' ' + el.textContent.trim().slice(0, 12);
-      if (r.left < -1 || r.right > W + 1) out.push('横向出屏 ' + label);
-      if (!el.closest('.body, .content, .scroller, .ticket') && (r.top < -1 || r.bottom > H + 1)) out.push('纵向出屏 ' + label);
-      if (el.matches('button:not(.foe .fig):not(.intent)') && (r.height < 43.5 || r.width < 40)) out.push('热区过小 ' + label + ' ' + r.width.toFixed() + '×' + r.height.toFixed());
-    }
-    const v = document.querySelector('.strip .info'); if (v && v.scrollWidth > v.clientWidth + 1) out.push('说明溢出');
-    if ([...box.querySelectorAll('.when')].some(x => getComputedStyle(x).display !== 'inline')) out.push('条件文字被拆行');
-    const side = document.querySelector('.mapinfo'); if (side && side.firstElementChild.getBoundingClientRect().top < side.getBoundingClientRect().top - 1) out.push('航线侧栏顶部被裁');
-    // 双方的血条、状态签和意图互不重叠，也不被侧栏裁掉。
-    const stage = document.querySelector('.stage')?.getBoundingClientRect();
-    if (stage && !document.querySelector('dialog[open]')) {
-      const parts = [...document.querySelectorAll('.actor:not(.gone)')].map(a => [...a.querySelectorAll('.intent, .hpbar, .shield:not(.none), .chip')].map(x => [x, x.getBoundingClientRect()]));
-      parts.flat().forEach(([x, r]) => { if (r.left < stage.left - 1 || r.right > stage.right + 1 || r.bottom > stage.bottom + 1 || r.top < stage.top - 1) out.push('舞台裁切 ' + x.className + ' ' + x.textContent.trim()); });
-      parts.forEach((p, i) => parts.slice(i + 1).flat().forEach(([y, b]) => p.forEach(([x, r]) => { if (r.left < b.right - 1 && b.left < r.right - 1 && r.top < b.bottom - 1 && b.top < r.bottom - 1) out.push('舞台重叠 ' + x.textContent.trim() + ' / ' + y.textContent.trim()); })));
-    }
-    for (const t of box.querySelectorAll('.card .ctext')) { const c = { top: t.closest('.card').getBoundingClientRect().bottom - 11 }; const r = document.createRange(); r.selectNodeContents(t); if (r.getBoundingClientRect().bottom > c.top + 6 && Math.abs(new DOMMatrix(getComputedStyle(t.closest('.card')).transform).b) < .001) out.push('牌文溢出 ' + t.textContent); }
-    return [...new Set(out)]; })()`);
-  assert.deepEqual(bad, [], `${name} 布局问题`);
-}
-
+const audit = auditor(page);
 const perform = performer(page);
 
 async function start(seed, char = 'lan') {
@@ -77,11 +52,11 @@ async function drive(run, { label, choose = decide, until = () => false, calmAft
       if (!seen.has(key)) { seen.add(key); await idle(); await audit(key); await snap(key); }
     }
     await perform(run, a, n);
-    await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${want.run.rev}`);
+    await page.wait(`__run()?.rev === ${want.run.rev}`);
     run = await load();
     assert.deepEqual(run, want.run, `第 ${n} 步 ${a.type} 后界面状态与规则一致`);
     await idle();
-    if (++n === calmAfter) { await page.eval(`localStorage.setItem('fengji.prefs', '{"calm":true,"helped":true}')`); await page.reload(); await click('[data-do="continue"]'); assert.deepEqual(await load(), run, '刷新继续不改变状态'); }
+    if (++n === calmAfter) { await page.eval(`localStorage.setItem('fengji.prefs', '{"motion":"calm","helped":true}')`); await page.reload(); await click('[data-do="continue"]'); assert.deepEqual(await load(), run, '刷新继续不改变状态'); }
   }
   return { run, n };
 }
@@ -133,6 +108,20 @@ try {
   assert.equal(sprout.run.act, 2);
   report.push(`竖屏禾铃战败后同种重开，再走完第一幕：${sprout.n} 步`);
 
+  // 手机也各走完一整条三幕胜局：岚沐竖屏、禾铃横屏，全程单指点按。
+  for (const [char, sd, w, h] of [['lan', '1010', 390, 844], ['ling', '1003', 844, 390]]) {
+    await page.size(w, h, true);
+    const full = await drive(await start(sd, char), { label: `touch-${char}`, calmAfter: 1 });
+    assert.equal(full.run.result, 'win'); await page.wait('document.querySelector(".over.win")'); await audit(`touch-${char}-over`);
+    report.push(`${w}×${h} 触屏三幕胜局：${char === 'lan' ? '岚沐' : '禾铃'}，种子 ${sd}，${full.n} 步，生命 ${full.run.hp}/${full.run.maxHp}`);
+  }
+  // 桌面战败后同种重开。
+  await page.size(1280, 720);
+  const sunk = await drive(await start('5', 'ling'), { label: 'desk-lose', choose: r => (r.phase === 'combat' && !r.combat.pending ? { type: 'endTurn' } : decide(r)), calmAfter: 1 });
+  assert.equal(sunk.run.result, 'lose'); await page.wait('document.querySelector(".over.lose")'); await click('[data-do="retry"]'); await page.wait('document.querySelector(".mapscreen")');
+  run = await load(); assert.deepEqual([run.char, run.seed, run.hp, run.result], ['ling', '5', 70, null]); await drive(run, { label: 'desk-again', until: r => r.phase === 'reward' });
+  report.push(`桌面战败后同种重开：第 ${sunk.run.floor} 层失败，重开后打赢第一场`);
+
   }
   await page.size(390, 844, true);
 
@@ -156,17 +145,21 @@ try {
   // 两个真实标签页读同一段航程：旧页停止写入，只能重新读取；结算后不能复活。
   const tab = await page.open();
   await tab.size(390, 844, true); await tab.goto(site.url); await tab.click('[data-do="continue"]');
-  const raw = () => page.eval('localStorage.getItem("fengji.run")');
-  await page.front(); await page.sleep(400); await click('.end'); await idle();
-  let latest = await raw();
+  const raw = () => page.eval('__disk()');
+  let latest = await raw(), n0 = (await load()).rev;
+  // 后来的一页接手，先前那页立刻停下，按什么都不会写入。
+  await page.front(); await page.wait('document.querySelector("dialog[open]")?.textContent.includes("正在另一个页面")');
+  await click('dialog [data-do="close"]'); await page.sleep(400); await click('.end'); await page.wait('document.querySelector("dialog[open]")?.textContent.includes("正在另一个页面")');
+  assert.equal(await raw(), latest, '失去掌舵权的一页没有写入');
+  await click('dialog [data-do="reread"]'); await page.sleep(500); await click('.end'); await page.wait(`__run().rev === ${n0 + 1}`); await idle(); latest = await raw(); n0++;
   await tab.front(); await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("已经过时")');
   await tab.click('dialog [data-do="close"]'); await tab.sleep(400); await tab.click('.end');
   await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("往前走了")');
   assert.equal(await raw(), latest, '旧页面没有写入');
   await writeFile(`${shots || '/tmp'}/phone-stale.png`, await tab.shot());
-  await tab.click('dialog [data-do="reread"]'); await tab.sleep(500); await tab.click('.end');
+  await tab.click('dialog [data-do="reread"]'); await tab.sleep(500); await tab.click('.end'); await tab.wait(`__run().rev === ${n0 + 1}`);
   await page.front(); await page.wait('document.querySelector("dialog[open]")?.textContent.includes("已经过时")');
-  assert.equal((await load()).rev, JSON.parse(latest).run.rev + 1, '重新读取后可以继续');
+  assert.equal((await load()).rev, n0 + 1, '重新读取后可以继续');
   await click('dialog [data-do="reread"]'); await click('[data-do="menu"]'); await click('dialog [data-do="abandonAsk"]'); await click('dialog [data-do="sheetConfirm"]');
   await page.wait('document.querySelector(".over.lose")'); latest = await raw();
   await tab.front(); await tab.wait('document.querySelector("dialog[open]")?.textContent.includes("已经在别的页面结算")');
@@ -176,7 +169,7 @@ try {
   report.push('双标签页：旧页拒写、重新读取后继续、结算后不能复活：通过');
 
   // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
-  const put = async r => { await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 4, meta: {}, run: r }))})`); await page.reload(); await click('[data-do="continue"]'); };
+  const put = async r => { await page.eval(`__put(${JSON.stringify(r)})`); await page.reload(); await click('[data-do="continue"]'); };
   const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
   run = enter('shop', 1);
   await put(run);
@@ -243,7 +236,7 @@ try {
   await put(run); await page.sleep(500);
   await click(`.hand .card[data-uid="${run.combat.hand[0].uid}"]`); await audit('温棚换气选中'); await click('.strip [data-do="confirm"]');
   let want = act(run, { type: 'play', uid: run.combat.hand[0].uid, target: run.combat.enemies[0].uid }).run;
-  await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${want.rev}`);
+  await page.wait(`__run()?.rev === ${want.rev}`);
   await page.sleep(500);
   now = await load();
   assert.deepEqual(now.combat.pending.hand, want.combat.pending.hand); assert.equal(now.combat.energy, 3, '选完前不扣能量');
@@ -257,7 +250,7 @@ try {
   const drop = now.combat.pending.hand.at(-1).uid;
   await click(`.hand .card[data-uid="${drop}"]`); await audit('续选已选'); await snap('phone-choice-picked'); await click('.strip [data-do="confirm"]');
   want = act(now, { type: 'choose', uid: drop }).run;
-  await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${want.rev}`);
+  await page.wait(`__run()?.rev === ${want.rev}`);
   assert.deepEqual(await load(), want); assert.equal(want.combat.energy, 2); assert.equal(want.combat.buds, 4);
   await page.sleep(700); await audit('芽灯将满'); await snap('phone-ripe');
   assert.ok(await page.eval('document.querySelector(".colors").textContent.includes("回合末开花")'));
@@ -272,10 +265,10 @@ try {
       await put(run); await page.sleep(500); await audit(`第 ${n} 幕双敌 ${g}`); await snap(`phone-duo-${n}-${g}`);
       const card = run.combat.hand.find(k => needsTarget(CARDS[k.id])), second = run.combat.enemies[1];
       await click(`.hand .card[data-uid="${card.uid}"]`); await click(`.foe[data-who="${second.uid}"] .fig`);
-      await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 1}`);
+      await page.wait(`__run()?.rev === ${run.rev + 1}`);
       now = await load();
       assert.equal(now.combat.enemies[0].hp, run.combat.enemies[0].hp); assert.ok(now.combat.enemies[1].hp < second.hp, '打中第二个敌人');
-      await page.sleep(500); await page.sleep(400); await click('.end'); await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 2}`); await idle();
+      await page.sleep(500); await page.sleep(400); await click('.end'); await page.wait(`__run()?.rev === ${run.rev + 2}`); await idle();
     }
     const r = newRun({ seed: '8' });
     Object.assign(r, { act: n, phase: 'map', map: templateMap(n), events: [], at: `${n}-9-m` });
@@ -285,13 +278,13 @@ try {
     run.combat.hand[0] = { ...run.combat.hand[0], id: 'shuttle' };
     await put(run);
     await click(`.hand .card[data-uid="${run.combat.hand[0].uid}"]`); await click('.strip [data-do="confirm"]');
-    await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 1}`);
+    await page.wait(`__run()?.rev === ${run.rev + 1}`);
     now = await load();
     assert.equal(now.combat.enemies[0].pending, true); assert.equal(now.combat.enemies[0].move, boss.move, '已公开的行动不变');
     await page.sleep(900); await audit(`第 ${n} 幕首领将变招`);
     await click('.intent'); await audit(`第 ${n} 幕首领详情`); await snap(`phone-boss-${n}-info`); await click('dialog [data-do="close"]');
     await page.reload(); await click('[data-do="continue"]'); assert.deepEqual(await load(), now, '越线后刷新不变');
-    await page.sleep(500); await click('.end'); await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 2}`); await idle(); await page.sleep(900);
+    await page.sleep(500); await click('.end'); await page.wait(`__run()?.rev === ${run.rev + 2}`); await idle(); await page.sleep(900);
     now = await load();
     assert.equal(now.combat.enemies[0].phase, 1); assert.equal(now.combat.enemies[0].move, 0);
     await audit(`第 ${n} 幕首领变招后`); await snap(`phone-boss-${n}-phase2`);
@@ -307,17 +300,17 @@ try {
   report.push('遗物集齐后商店售罄：通过');
 
   // 四、损坏存档给出提示，且可以重新出发。
-  await page.eval(`localStorage.setItem('fengji.run', '{"v":1,"run":{"v":1}}')`);
+  await page.eval(`localStorage.clear(); localStorage.setItem('fengji.run', '{"v":1,"run":{"v":1}}')`);
   await page.reload();
   assert.ok(await page.eval('document.body.textContent.includes("读不出来")'));
   await snap('phone-broken');
   // 几种曾经能通过校验的损坏内容：标题页照常，原文不动。
   for (const [name, patch] of [['幕为小数', 'r.act = 1.5'], ['空奖励', 'r.phase = "reward", r.reward = {}'], ['生命为零', 'r.hp = 0'], ['注入', 'r.floor = "<img src=x onerror=window.__bad=1>"']]) {
-    await page.eval(`(() => { const r = ${JSON.stringify(newRun({ seed: '8' }))}; ${patch}; localStorage.setItem('fengji.run', JSON.stringify({ v: 4, meta: {}, run: r })); })()`);
-    const text = await page.eval('localStorage.getItem("fengji.run")');
+    await page.eval(`(() => { const r = ${JSON.stringify(newRun({ seed: '8' }))}; ${patch}; __put(r); })()`);
+    const text = await page.eval('__disk()');
     await page.reload();
     assert.ok(await page.eval('document.body.textContent.includes("读不出来") && !document.querySelector("[data-do=continue]") && !window.__bad'), name);
-    assert.equal(await page.eval('localStorage.getItem("fengji.run")'), text, `${name}：原文保留`);
+    assert.equal(await page.eval('__disk()'), text, `${name}：原文保留`);
   }
   report.push('损坏存档：标题页无异常，不执行存档文字，原文保留：通过');
 
@@ -344,13 +337,13 @@ try {
     Object.assign(c.player, { str: 3, dex: 2, weak: 2, vuln: 1, poison: 3, block: 14 });
     Object.assign(c, { energy: 4, color: 5 });
     run.potions = ['emberwash', 'silverfizz'];
-    await page.eval(`localStorage.setItem('fengji.run', ${JSON.stringify(JSON.stringify({ v: 4, meta: {}, run }))})`);
+    await page.eval(`__put(${JSON.stringify(run)})`);
     await page.reload(); await click('[data-do="continue"]'); await page.sleep(700);
     await audit(`${name}-双敌满手`); await snap(`${name}-crowd`);
     const target = c.hand.find(k => k.id === 'sevenwindow');
     await click(`.hand .card[data-uid="${target.uid}"]`); await audit(`${name}-选中`); await snap(`${name}-aim`);
     await click(`.foe[data-who="${c.enemies[1].uid}"] .fig`);
-    await page.wait(`JSON.parse(localStorage.getItem('fengji.run')).run.rev === ${run.rev + 1}`);
+    await page.wait(`__run()?.rev === ${run.rev + 1}`);
     await page.sleep(900);
     await click('.intent'); await audit(`${name}-敌人详情`); await click('dialog [data-do="close"]');
     await click(await page.eval('getComputedStyle(document.querySelector(".relicbag")).display !== "none"') ? '.relicbag' : '.relic'); await audit(`${name}-遗物`); await click('dialog [data-do="close"]');

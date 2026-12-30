@@ -6,6 +6,7 @@ import { POTIONS } from './data/potions.js';
 import { ENEMIES, movesOf } from './data/enemies.js';
 import { CHARTERS, CHARTER_FLOOR, NODE } from './data/acts.js';
 import { EVENTS } from './data/events.js';
+import { DIFFS, foeHp } from './data/diffs.js';
 import { act, charterTargets, MIN_DECK, SAVE_VERSION } from './core/run.js';
 import { LIMITS } from './core/combat.js';
 import { STREAMS } from './core/rng.js';
@@ -58,7 +59,7 @@ const potion = id => has(POTIONS, id);
 
 function checkBasics(run) {
   must(has(PHASES, run.phase), '航程阶段无效');
-  must(text(run.runId, 80) && text(run.seed, 200) && run.diff === 'fair', '航程信息无效');
+  must(text(run.runId, 80) && text(run.seed, 200) && has(DIFFS, run.diff), '航程信息无效');
   must(int(run.rev) && int(run.nextUid, 1) && int(run.removals, 0, 99), '数值越界');
   must(has(CHARACTERS, run.char), '送信人无效');
   must(int(run.act, 1, 3) && int(run.floor, 0, 10), '航线数据无效');
@@ -127,7 +128,7 @@ function checkCombat(run) {
   const uids = [...cards, ...run.deck, ...(Array.isArray(c.enemies) ? c.enemies : [])].map(k => k?.uid);
   must(unique(uids), '同一张牌出现在两个牌区');
 
-  must(list(c.enemies, e => body(e) && int(e.uid, 1, run.nextUid - 1) && has(ENEMIES, e.id) && ENEMIES[e.id].act === run.act && e.maxHp === ENEMIES[e.id].hp && int(e.hp, 0, e.maxHp)
+  must(list(c.enemies, e => body(e) && int(e.uid, 1, run.nextUid - 1) && has(ENEMIES, e.id) && ENEMIES[e.id].act === run.act && e.diff === run.diff && e.maxHp === foeHp(ENEMIES[e.id].hp, run.diff) && int(e.hp, 0, e.maxHp)
     && [0, 1].includes(e.phase) && (!e.phase || !!ENEMIES[e.id].phase) && bool(e.pending) && int(e.move) && !!movesOf(e)[e.move] && !!e.dead === (e.hp === 0), 4), '敌人数据无效');
   must(c.enemies.some(e => e.hp > 0), '敌人已经全部倒下，却没有结算');
   must((c.phase === 'choice') === !!c.pending, '选牌状态无效');

@@ -5,25 +5,30 @@ import { POTIONS, POTION_LIST } from '../data/potions.js';
 import { ENEMY_LIST, ENEMIES, GROUPS } from '../data/enemies.js';
 import { CHARTERS, CHARTER_FLOOR } from '../data/acts.js';
 import { EVENTS, EVENT_LIST } from '../data/events.js';
+import { DIFFS, startGold } from '../data/diffs.js';
 import { Battle, ChoiceNeeded, RuleError, LimitError, need, needsTarget } from './combat.js';
 import { buildMap, nodeById, reachable, routesFrom } from './map.js';
 import { between, choose, createStreams, roll, sample, shuffle, weighted } from './rng.js';
 
-export const SAVE_VERSION = 4;
+/** 存档结构的版本，字段变了才加，旧档逐级迁移。 */
+export const SAVE_VERSION = 5;
+/** 规则的版本，同一串动作会走出不同结果时才加。重放记录按它判断能不能比对。 */
+export const RULES_VERSION = 5;
 export const CARD_PRICE = { common: 42, fine: 68, rare: 105 };
 export const RELIC_PRICE = { common: 118, rare: 162 };
 export const POTION_PRICE = 38;
 export const MIN_DECK = 5;
 export const removePrice = run => 55 + 20 * run.removals;
 
-export function newRun({ seed, char = 'lan', runId = 'run' }) {
+export function newRun({ seed, char = 'lan', diff = 'fair', runId = 'run' }) {
+  need(Object.hasOwn(DIFFS, diff), '没有这档难度');
   need(Object.hasOwn(CHARACTERS, char), '没有这名送信人');
   const who = CHARACTERS[char];
   const run = {
-    v: SAVE_VERSION, runId, seed: String(seed), char, diff: 'fair', rev: 0, nextUid: 1,
+    v: SAVE_VERSION, runId, seed: String(seed), char, diff, rev: 0, nextUid: 1,
     act: 1, floor: 0, at: null, phase: 'charter', result: null,
-    hp: who.hp, maxHp: who.hp, gold: 88, removals: 0,
-    deck: [], relics: [{ id: who.relic }], potions: [null, null],
+    hp: who.hp, maxHp: who.hp, gold: startGold(diff), removals: 0,
+    deck: [], relics: [{ id: who.relic }], potions: [0, 1].map(i => DIFFS[diff].potions[i] ?? null),
     rng: createStreams(seed), map: null, path: [],
     charter: null, enc: null, events: [], lastLog: [],
     combat: null, reward: null, shop: null, event: null, rest: null, interlude: null,

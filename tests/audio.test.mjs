@@ -123,7 +123,7 @@ test('不支持或创建失败时静音继续', () => {
 
 test('偏好：旧版开关换算，坏值回到默认', () => {
   assert.equal(cleanPrefs({ calm: true, helped: true }).motion, 'calm');
-  assert.deepEqual(cleanPrefs({ volume: 9, music: 'x', sfx: 0, motion: '__proto__', muted: 1 }), { helped: false, muted: false, motion: 'auto', volume: 0.8, music: 0.6, sfx: 0 });
+  assert.deepEqual(cleanPrefs({ volume: 9, music: 'x', sfx: 0, motion: '__proto__', muted: 1 }), { helped: false, muted: false, seen: [], motion: 'auto', volume: 0.8, music: 0.6, sfx: 0 });
   assert.equal(cleanPrefs(null).motion, 'auto');
 });
 

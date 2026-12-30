@@ -236,7 +236,7 @@ test('存档往返、损坏提示、不可写', () => {
     const bad = structuredClone(run); breakIt(bad);
     assert.ok(validateRun(bad));
   }
-  st.setItem('fengji.run', '{oops');
+  for (const k of ['fengji.slot.a', 'fengji.slot.b']) st.setItem(k, '{oops');
   assert.ok(store.load().error);
   const full = new Store({ getItem: () => null, setItem() { throw new Error('满'); }, removeItem() {} });
   eq(full.save(run), false);

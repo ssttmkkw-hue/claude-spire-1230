@@ -40,7 +40,7 @@ export class Input {
     this.act.untip();
     this.drop(); // 第二根手指按下时，前一次作废
     if (!e.isPrimary || e.button > 0) return;
-    const el = e.target.closest?.('.hand .card, .foe, .card, .chip, .relic, .slot'), p = this.press = { id: e.pointerId, x: e.clientX, y: e.clientY, el, touch: e.pointerType !== 'mouse' };
+    const el = e.target.closest?.('.hand .card, .foe, .card, .hero, .relic, .slot'), p = this.press = { id: e.pointerId, x: e.clientX, y: e.clientY, el, touch: e.pointerType !== 'mouse' };
     if (!el) return;
     if (p.touch) p.timer = setTimeout(() => { if (this.press !== p) return; p.held = true; this.swallow = performance.now() + 700; this.act.hold(el); }, HOLD);
     p.card = !p.touch && this.fighting && el.matches('.hand .card') ? el : null;

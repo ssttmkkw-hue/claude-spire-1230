@@ -1,111 +1,180 @@
-// 批量跑局：node tests/simulate.mjs --char all --policy all --seed 1000 --runs 100
+// 批量跑局：node tests/simulate.mjs --char all --policy all --difficulty fair --seed 1000 --runs 500 [--json 文件] [--cards]
+//   --policy all 指两种历史代理 plan 与 base。保命用药的对照代理要单独写 --policy guard，结果不与它们合并。
+//   --difficulty 可用 novice、fair、gale、all。--beacon 与 --charter 是规划代理的消融实验，见下方 ABLATE。
 // 单局轨迹：node tests/simulate.mjs --char ling --seed 1000 --runs 1 --save <目录>   （每局写一份 JSON）
 // 重放轨迹：node tests/simulate.mjs --replay <文件>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { act, newRun, SAVE_VERSION } from '../src/core/run.js';
+import { newRun } from '../src/core/run.js';
+import { mailBlocked } from '../src/core/combat.js';
 import { CARDS, CHARACTERS } from '../src/data/cards.js';
+import { DIFFS } from '../src/data/diffs.js';
 import { ENEMIES } from '../src/data/enemies.js';
-import { validateRun } from '../src/validate.js';
-import { decide, POLICIES } from './agent.mjs';
+import { POTIONS } from '../src/data/potions.js';
+import { RELICS } from '../src/data/relics.js';
+import { CLASSIC, decide, POLICIES } from './agent.mjs';
+import { drive, record, recordText, replay } from './replay.mjs';
 
-const LIMIT = { steps: 5000, turns: 80 };
+export const playRun = (seed, { char = 'lan', policy = 'plan', diff = 'fair', opt, watch } = {}) => drive(newRun({ seed, char, diff }), run => decide(run, policy, opt), watch);
 
-/** 按给定的取动作函数跑到终局。end 为 win、lose、error 或 limit，四类互斥。 */
-function drive(run, next, onStep) {
-  const actions = [], peak = { plays: 0, turns: 0, battle: '' };
-  while (!run.result) {
-    if (actions.length >= LIMIT.steps) return { run, actions, peak, end: 'limit', error: '决策次数超限' };
-    const a = next(run, actions.length);
-    if (!a) return { run, actions, peak, end: 'error', error: '轨迹提前结束' };
-    actions.push(a);
-    const r = act(run, a);
-    if (!r.ok) return { run, actions, peak, end: r.limit ? 'limit' : 'error', error: `${a.type}：${r.error}` };
-    run = r.run;
-    const bad = validateRun(run);
-    if (bad) return { run, actions, peak, end: 'error', error: bad };
-    const c = run.combat;
-    if (c) {
-      peak.plays = Math.max(peak.plays, c.t.plays);
-      if (c.turn > LIMIT.turns) return { run, actions, peak, end: 'limit', error: '单场回合超限' };
-    }
-    onStep?.(a, run);
+/* ---------- 统计 ---------- */
+
+const add = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
+const names = ids => ids.map(id => ENEMIES[id].name).join('和');
+const TIERS = { normal: '普通', elite: '精英', boss: '首领' };
+
+/** 一组开局的全部计数。分母都是实际出现的次数，不用估算。 */
+class Tally {
+  constructor() {
+    Object.assign(this, {
+      runs: 0, end: { win: 0, lose: 0, error: 0, limit: 0 }, passed: [0, 0, 0], left: [],
+      turns: {}, taken: {}, healed: {}, mended: {}, net: {}, negative: 0,
+      deaths: {}, killers: {}, fails: [], wins: [], broken: [],
+      seen: {}, took: {}, rewards: 0, skips: 0, shelf: {}, bought: {},
+      mailChance: 0, mailed: 0, mails: 0, receives: 0, cuts: 0, stray: 0,
+      relicSeen: {}, relicTook: {}, combos: {}, endRelics: {},
+      potion: { got: {}, used: {}, dropped: {}, atDeath: {}, deaths: 0, deathsHolding: 0 },
+      charterPick: {}, charterEnd: {}, elites: {}, spend: { 牌: 0, 遗物: 0, 药水: 0, 删牌: 0 }, shops: 0,
+      longest: { turns: 0 }, busiest: { plays: 0 },
+    });
   }
-  for (const p of run.path) if (p.turns > peak.turns) Object.assign(peak, { turns: p.turns, battle: `${p.act}-${p.floor} ${p.foes.map(id => ENEMIES[id].name).join('和')}` });
-  return { run, actions, peak, end: run.result };
+
+  /** 逐步观察。出牌峰值从动作本身数，结束战斗的最后一张也算在内。 */
+  watcher(seed) {
+    let chance = null, plays = 0, turnKey = '';
+    return (a, was, now, ev) => {
+      const c = was.combat, key = c ? `${was.path.length}/${c.turn}` : '';
+      if (key !== turnKey) { turnKey = key; plays = 0; }
+      if (ev.some(e => e.t === 'play')) { plays++; if (plays > this.busiest.plays) this.busiest = { plays, seed, at: `${was.act}-${was.floor} 第 ${c.turn} 回合` }; }
+      if (c && key !== chance && !c.pending && c.hand.some(k => !mailBlocked(was, k))) { chance = key; this.mailChance++; }
+      if (a.type === 'mail') this.mailed++;
+      for (const e of ev) if (e.t === 'receive' && e.card.discount) this.cuts++;
+      if (a.type === 'potion') add(this.potion.used, was.potions[a.slot]);
+      if (a.type === 'dropPotion') add(this.potion.dropped, was.potions[a.slot]);
+      const had = [...was.potions]; for (const id of now.potions) { const i = had.indexOf(id); if (i >= 0) had.splice(i, 1); else if (id) add(this.potion.got, id); }
+      if (now.reward && !was.reward) { this.rewards++; for (const k of now.reward.cards || []) add(this.seen, k.id); for (const id of now.reward.relics) add(this.relicSeen, id); }
+      if (a.type === 'takeCard') add(this.took, was.reward.cards[a.index].id);
+      if (a.type === 'skipCard' || (a.type === 'leaveReward' && was.reward.cards)) this.skips++;
+      if (now.shop && !was.shop) { this.shops++; for (const k of now.shop.cards) add(this.shelf, k.id); for (const r of now.shop.relics) if (r.id) add(this.relicSeen, r.id); }
+      const cost = was.gold - now.gold;
+      if (a.type === 'buyCard') { add(this.bought, was.shop.cards[a.index].id); this.spend.牌 += cost; }
+      if (a.type === 'buyRelic') { add(this.relicTook, was.shop.relics[a.index].id); this.spend.遗物 += cost; }
+      if (a.type === 'takeRelic') add(this.relicTook, was.reward.relics[a.index]);
+      if (a.type === 'buyPotion') this.spend.药水 += cost;
+      if (a.type === 'removeCard') this.spend.删牌 += cost;
+      if (a.type === 'charter') add(this.charterPick, `第 ${was.act} 幕${a.kind === 'gold' ? '金笺' : '素笺'}`);
+    };
+  }
+
+  close(seed, { run, end, error }) {
+    this.runs++; this.end[end]++;
+    const s = run.stats;
+    for (let i = 0; i < 3; i++) if (end === 'win' || run.act > i + 1) this.passed[i]++;
+    this.mails += s.mails; this.receives += s.receives; this.stray += Math.max(0, s.mails - s.receives - (run.combat?.envelope ? 1 : 0));
+    for (const p of run.path) if (p.turns) {
+      const k = `${p.act}/${p.type}`;
+      for (const f of ['turns', 'taken', 'healed', 'mended', 'net']) (this[f][k] ||= []).push(p[f]);
+      if (p.taken < 0) this.negative++;
+      if (p.turns > this.longest.turns) this.longest = { turns: p.turns, seed, at: `${p.act}-${p.floor} ${names(p.foes)}` };
+    }
+    for (const c of s.charters) add(this.charterEnd, `${c.kind === 'gold' ? '金笺' : '素笺'}${c.ok ? '完成' : '错过'}`);
+    for (const n of [1, 2, 3]) if (run.act > n || end === 'win') add(this.elites, `第 ${n} 幕 ${run.path.filter(p => p.act === n && p.type === 'elite').length} 场`);
+    for (const r of run.relics) add(this.endRelics, r.id);
+    const beacons = run.relics.map(r => r.id).filter(id => RELICS[id].rarity === 'beacon').map(id => RELICS[id].name).join('＋');
+    if (beacons) add(this.combos, beacons);
+    if (end === 'win') { this.left.push(run.hp); this.wins.push(seed); }
+    if (end === 'lose') {
+      const p = run.path.at(-1), at = `${p.act}-${p.floor} ${p.foes ? names(p.foes) : p.type}`, by = s.lastHit?.source ?? '主动结束', held = run.potions.filter(Boolean);
+      add(this.deaths, at); add(this.killers, by); this.fails.push({ seed, at, by, turn: s.lastHit?.turn });
+      this.potion.deaths++; if (held.length) this.potion.deathsHolding++;
+      for (const id of held) add(this.potion.atDeath, id);
+    }
+    if (error) this.broken.push({ seed, end, error });
+  }
 }
-export const playRun = (seed, { char = 'lan', policy = 'plan', onStep } = {}) => drive(newRun({ seed, char }), run => decide(run, policy), onStep);
 
-/** 可以脱离代理重放的完整记录。expect 用来发现规则改动造成的分歧。 */
-export const record = (seed, char, policy, r) => ({
-  rules: SAVE_VERSION, seed, char, policy, end: r.end, ...(r.error ? { error: r.error } : {}),
-  expect: { act: r.run.act, floor: r.run.floor, hp: r.run.hp, gold: r.run.gold, rng: r.run.rng, lastHit: r.run.stats.lastHit },
-  actions: r.actions,
-});
-export function replay(log) {
-  return drive(newRun({ seed: log.seed, char: log.char }), (run, i) => log.actions[i]);
+const NONE = '无样本';
+const sum = l => l.reduce((a, b) => a + b, 0);
+const q = (l, p) => (l?.length ? [...l].sort((a, b) => a - b)[Math.min(l.length - 1, Math.floor(l.length * p))] : NONE);
+const pct = (n, d) => (d ? `${((n / d) * 100).toFixed(1)}%` : NONE);
+const mean = l => (l.length ? (sum(l) / l.length).toFixed(1) : NONE);
+const list = (o, name = k => k, max = 40) => Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max).map(([k, n]) => `${name(k)} ${n}`).join('，') || '无';
+const pick = (o, f) => Object.entries(o).filter(([k]) => f(k)).flatMap(([, l]) => l);
+/** 选择率：拿取次数除以出现次数，出现不足 min 次的不列。 */
+const rates = (seen, took, table, min) => Object.entries(seen).filter(([, n]) => n >= min).map(([k, n]) => [table[k].name, took[k] || 0, n]).sort((a, b) => b[1] / b[2] - a[1] / a[2]);
+
+function report(t, head, { start, cards }) {
+  const say = (...x) => console.log(...x), { end, runs } = t;
+  say(`\n【${head}】种子 ${start} 至 ${start + runs - 1}，共 ${runs} 局：胜 ${end.win}，败 ${end.lose}，异常 ${end.error}，超限 ${end.limit}（合计 ${sum(Object.values(end))}）`);
+  say(`通过第一、二、三幕：${t.passed.map(n => pct(n, runs)).join('、')}`);
+  for (const [k, name] of Object.entries(TIERS)) { const l = pick(t.turns, x => x.endsWith(k)); say(`${name}战回合｜中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最长 ${l.length ? Math.max(...l) : NONE}，共 ${l.length} 场`); }
+  for (const n of [1, 2, 3]) {
+    const of = f => pick(t[f], x => x.startsWith(`${n}/`)), hit = of('taken');
+    say(`第 ${n} 幕｜战斗 ${hit.length} 场，回合中位 ${q(of('turns'), 0.5)}、九成分位 ${q(of('turns'), 0.9)}｜实际受伤中位 ${q(hit, 0.5)}、九成分位 ${q(hit, 0.9)}、平均 ${mean(hit)}｜战斗内治疗平均 ${mean(of('healed'))}｜战后治疗平均 ${mean(of('mended'))}｜净变化平均 ${mean(of('net'))}`);
+  }
+  if (t.negative) say(`受伤为负的战斗 ${t.negative} 场，统计有误`);
+  say(`死亡节点：${list(t.deaths, undefined, 12)}`);
+  say(`最后伤害来源：${list(t.killers, undefined, 12)}`);
+  say(`败局种子：${t.fails.slice(0, 8).map(f => `${f.seed}（${f.at}，${f.by}）`).join('；') || '无'}`);
+  say(`胜局种子：${t.wins.slice(0, 12).join(' ') || '无'}；终局生命中位 ${q(t.left, 0.5)}，最低 ${t.left.length ? Math.min(...t.left) : NONE}`);
+  say(`牌奖 ${t.rewards} 次，跳过 ${t.skips} 次，跳牌率 ${pct(t.skips, t.rewards)}`);
+  say(`寄信：有合法机会的回合 ${t.mailChance}，实际寄信 ${t.mailed}，寄信率 ${pct(t.mailed, t.mailChance)}；收信 ${t.receives}，其中减费 ${t.cuts}；未送达 ${t.stray}`);
+  const r = rates(t.seen, t.took, CARDS, 100), low = r.filter(([, a, b]) => a / b < 0.05), high = r.filter(([, a, b]) => a / b > 0.8), show = l => l.map(([n, a, b]) => `${n} ${pct(a, b)}（${a}/${b}）`).join('，') || '无';
+  say(`牌奖里出现满 100 次的牌 ${r.length} 种｜拿取率高于 80%：${show(high)}｜低于 5%：${show(low)}`);
+  if (cards) { say(`全部拿取率：${show(rates(t.seen, t.took, CARDS, 1))}`); say(`商店购买率：${show(rates(t.shelf, t.bought, CARDS, 1))}`); }
+  say(`遗物选择率：${show(rates(t.relicSeen, t.relicTook, RELICS, 1))}`);
+  say(`航标组合：${list(t.combos)}`);
+  say(`药水：取得 ${sum(Object.values(t.potion.got))}，使用 ${sum(Object.values(t.potion.used))}（${list(t.potion.used, k => POTIONS[k].name)}），丢弃 ${sum(Object.values(t.potion.dropped))}；${t.potion.deaths} 局战败中 ${t.potion.deathsHolding} 局还留着药水（${list(t.potion.atDeath, k => POTIONS[k].name)}）`);
+  say(`委托选择：${list(t.charterPick)}｜结果：${list(t.charterEnd)}`);
+  say(`精英路线：${list(t.elites)}｜进店 ${t.shops} 次，消费：${list(t.spend)} 金`);
+  say(`最长战斗：${t.longest.turns} 回合（种子 ${t.longest.seed}，${t.longest.at}）；单回合出牌最多 ${t.busiest.plays} 张（种子 ${t.busiest.seed}，${t.busiest.at}）`);
 }
 
-const q = (l, p) => (l.length ? [...l].sort((a, b) => a - b)[Math.min(l.length - 1, Math.floor(l.length * p))] : '无样本');
-const spread = l => `中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最长 ${l.length ? Math.max(...l) : '无样本'}`;
-
-function batch(char, policy, { start, runs, save, trace, cards }) {
-  const count = { win: 0, lose: 0, error: 0, limit: 0 }, passed = [0, 0, 0], deaths = {}, charters = {}, tally = {};
-  const turns = { normal: [], elite: [], boss: [] }, lost = [[], [], []], care = [[], [], []], after = [[], [], []], net = [[], [], []], left = [], wins = [], fails = [];
-  let longest = { turns: 0 }, busiest = { plays: 0 };
+export function batch({ char, policy, diff = 'fair', start, runs, save, trace, opt, quiet, cards, tag = '' }) {
+  const t = new Tally();
   for (let s = start; s < start + runs; s++) {
-    const seed = String(s), r = playRun(seed, { char, policy, onStep: trace ? (a, k) => console.log(JSON.stringify(a), k.phase, k.hp) : null }), { run } = r;
-    count[r.end]++;
+    const seed = String(s), watch = t.watcher(seed);
+    const r = playRun(seed, { char, policy, diff, opt, watch: trace ? (a, was, now, ev) => { console.log(JSON.stringify(a), now.phase, now.hp); watch(a, was, now, ev); } : watch });
+    t.close(seed, r);
     const bad = r.end === 'error' || r.end === 'limit';
-    if (save || bad) {
-      const dir = save || tmpdir();
-      mkdirSync(dir, { recursive: true });
-      const file = `${dir}/${char}-${policy}-${seed}-${r.end}.json`;
-      const log = record(seed, char, policy, r);
-      writeFileSync(file, `${JSON.stringify({ ...log, actions: undefined }).slice(0, -1)},"actions":[\n${log.actions.map(a => JSON.stringify(a)).join(',\n')}\n]}\n`);
-      if (bad) console.error(`种子 ${seed} ${r.end === 'limit' ? '超限' : '异常'}：${r.error}。完整动作见 ${file}`);
-    }
-    if (r.peak.turns > longest.turns) longest = { ...r.peak, seed };
-    if (r.peak.plays > busiest.plays) busiest = { plays: r.peak.plays, seed };
-    if (r.end === 'win') { wins.push(seed); left.push(run.hp); }
-    if (r.end === 'lose') {
-      const p = run.path.at(-1), k = `${p.act}-${p.floor} ${p.foes.map(id => ENEMIES[id].name).join('和')}`;
-      deaths[k] = (deaths[k] || 0) + 1;
-      fails.push(`${seed}（${k}，${run.stats.lastHit.source}）`);
-    }
-    for (const p of run.path) if (p.turns) { turns[p.type].push(p.turns); lost[p.act - 1].push(p.taken); care[p.act - 1].push(p.healed); after[p.act - 1].push(p.mended); net[p.act - 1].push(p.net); }
-    for (const c of run.stats.charters) { const k = `${c.kind === 'gold' ? '金笺' : '素笺'}${c.ok ? '完成' : '错过'}`; charters[k] = (charters[k] || 0) + 1; }
-    for (const c of run.deck) tally[c.id] = (tally[c.id] || 0) + 1;
-    for (let i = 0; i < 3; i++) if (r.end === 'win' || run.act > i + 1) passed[i]++;
+    if (!save && !bad) continue;
+    const dir = save || tmpdir(), file = `${dir}/${char}-${policy}${diff === 'fair' ? '' : `-${diff}`}-${seed}-${r.end}.json`;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, recordText(record({ seed, char, diff, policy }, r)));
+    if (bad) console.error(`种子 ${seed} ${r.end === 'limit' ? '超限' : '异常'}：${r.error}。完整动作见 ${file}`);
   }
-  const list = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join('，') || '无';
-  console.log(`\n【${CHARACTERS[char].name}｜${POLICIES[policy]}】种子 ${start} 至 ${start + runs - 1}，共 ${runs} 局：胜 ${count.win}，败 ${count.lose}，异常 ${count.error}，超限 ${count.limit}`);
-  console.log(`通过第一、二、三幕：${passed.map(n => `${((n / runs) * 100).toFixed(1)}%`).join('、')}`);
-  console.log(`回合数｜普通战 ${spread(turns.normal)}｜精英 ${spread(turns.elite)}｜首领 ${spread(turns.boss)}`);
-  console.log(`单场实际受伤｜${lost.map((l, i) => `第 ${i + 1} 幕 中位 ${q(l, 0.5)}，九成分位 ${q(l, 0.9)}，最多 ${l.length ? Math.max(...l) : '无样本'}`).join('｜')}`);
-  const total = l => l.flat().reduce((a, b) => a + b, 0), n = lost.flat().length;
-  console.log(`每场平均｜实际受伤 ${(total(lost) / n).toFixed(1)}，战斗内治疗 ${(total(care) / n).toFixed(1)}，战后治疗 ${(total(after) / n).toFixed(1)}，战斗净变化 ${(total(net) / n).toFixed(1)}；受伤为负的战斗 ${lost.flat().filter(x => x < 0).length} 场`);
-  console.log(`最长战斗：${longest.turns} 回合（种子 ${longest.seed}，${longest.battle}）；单回合出牌最多 ${busiest.plays} 张（种子 ${busiest.seed}）`);
-  console.log(`胜局终局生命：中位 ${q(left, 0.5)}，最低 ${left.length ? Math.min(...left) : '无样本'}`);
-  console.log(`委托：${list(charters)}`);
-  console.log(`死亡节点：${list(deaths)}`);
-  console.log(`胜局种子：${wins.slice(0, 12).join(' ') || '无'}`);
-  console.log(`败局：${fails.slice(0, 6).join('；') || '无'}`);
-  if (cards) console.log(`终局牌组张数：${list(Object.fromEntries(Object.entries(tally).map(([k, n]) => [CARDS[k].name, n])))}`);
-  return !count.error && !count.limit;
+  if (!quiet) report(t, `${CHARACTERS[char].name}｜${DIFFS[diff].name}｜${POLICIES[policy]}${tag}`, { start, cards });
+  return t;
 }
+
+/** 消融实验：只换一项选择，其余与规划代理相同，用来看这项选择值多少。 */
+const ABLATE = {
+  beacon: v => ({ beacon: [v, ...['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'].filter(k => k !== v)] }),
+  charter: v => ({ charter: v }),
+};
 
 if (process.argv[1]?.endsWith('simulate.mjs')) {
   const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? d : process.argv[i + 1]; };
   const file = arg('replay');
   if (file) {
-    const log = JSON.parse(readFileSync(file, 'utf8')), r = replay(log), got = record(log.seed, log.char, log.policy, r);
-    const same = r.end === log.end && JSON.stringify(got.expect) === JSON.stringify(log.expect);
-    console.log(`${CHARACTERS[log.char].name}，种子 ${log.seed}，${r.actions.length} 步，结局 ${r.end}，第 ${r.run.act} 幕第 ${r.run.floor} 层，生命 ${r.run.hp}。${same ? '与记录一致' : '与记录不一致'}`);
-    if (!same) { console.log('记录：', JSON.stringify(log.expect), '\n实际：', JSON.stringify(got.expect), r.error || ''); process.exitCode = 1; }
+    const log = JSON.parse(readFileSync(file, 'utf8')), { ok, run, problem, at } = replay(log);
+    if (ok) console.log(`${CHARACTERS[log.char].name}，${DIFFS[log.diff].name}，种子 ${log.seed}，规则版本 ${log.rules}，${log.count} 步逐步核对，结局 ${log.end}，第 ${run.act} 幕第 ${run.floor} 层，生命 ${run.hp}。与记录一致`);
+    else { console.log(`与记录不一致：${problem}`); if (at) console.log(`动作前随机游标：${JSON.stringify(at.rng)}${at.after ? `\n动作后随机游标：${JSON.stringify(at.after)}` : ''}`); process.exitCode = 1; }
   } else {
-    const pick = (v, all) => { const l = v === 'all' ? Object.keys(all) : [v]; if (!l.every(k => Object.hasOwn(all, k))) { console.error(`可选值：${Object.keys(all).join('、')}、all`); process.exit(2); } return l; };
+    const choose = (v, table, all = Object.keys(table)) => { const l = v === 'all' ? all : [v]; if (!l.every(k => Object.hasOwn(table, k))) { console.error(`可选值：${Object.keys(table).join('、')}、all`); process.exit(2); } return l; };
     const opts = { start: Number(arg('seed', 1000)), runs: Number(arg('runs', 100)), save: arg('save'), trace: process.argv.includes('--trace'), cards: process.argv.includes('--cards') };
-    for (const char of pick(arg('char', 'all'), CHARACTERS)) for (const policy of pick(arg('policy', 'plan'), POLICIES)) if (!batch(char, policy, opts)) process.exitCode = 1;
+    if (!(opts.runs > 0) || !Number.isInteger(opts.start)) { console.error('--runs 与 --seed 要是整数'); process.exit(2); }
+    let opt, tag = '';
+    for (const k of Object.keys(ABLATE)) if (arg(k)) {
+      if (!({ beacon: ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'], charter: ['gold', 'plain'] })[k].includes(arg(k))) { console.error(`--${k} 的值不对`); process.exit(2); }
+      opt = { ...opt, ...ABLATE[k](arg(k)) }; tag += `｜消融 ${k}=${arg(k)}`;
+    }
+    const out = {};
+    for (const diff of choose(arg('difficulty', 'fair'), DIFFS)) for (const char of choose(arg('char', 'all'), CHARACTERS)) for (const policy of choose(arg('policy', 'plan'), POLICIES, CLASSIC)) {
+      const t = batch({ char, policy, diff, opt, tag, ...opts });
+      out[`${char}/${policy}/${diff}`] = t;
+      if (t.end.error || t.end.limit) process.exitCode = 1;
+    }
+    if (arg('json')) writeFileSync(arg('json'), JSON.stringify(out));
   }
 }
