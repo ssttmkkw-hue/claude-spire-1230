@@ -1,18 +1,22 @@
 // 批量跑局：node tests/simulate.mjs --char all --policy all --difficulty fair --seed 1000 --runs 500 [--json 文件] [--cards]
 //   --policy all 指两种历史代理 plan 与 base。保命用药的对照代理要单独写 --policy guard，结果不与它们合并。
-//   --difficulty 可用 novice、fair、gale、all。--beacon 与 --charter 是规划代理的消融实验，见下方 ABLATE。
+//   --difficulty 可用 novice、fair、gale、all。--beacon、--charter、--build、--favor、--avoid、--mail、--shop 是消融与构筑对照，见下方 ABLATE。
+//   --jobs 分给几个线程，默认按处理器数。种子按段切开，合并后的结果与单线程完全相同。
+//   --patch <文件> 先载入一个改动内容定义的模块再跑局，用来做改动前后对照，例如 tests/patches/round6.mjs。
 // 单局轨迹：node tests/simulate.mjs --char ling --seed 1000 --runs 1 --save <目录>   （每局写一份 JSON）
 // 重放轨迹：node tests/simulate.mjs --replay <文件>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { newRun } from '../src/core/run.js';
 import { mailBlocked } from '../src/core/combat.js';
-import { CARDS, CHARACTERS } from '../src/data/cards.js';
+import { CARDS, CHARACTERS, PERMANENT } from '../src/data/cards.js';
 import { DIFFS } from '../src/data/diffs.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { POTIONS } from '../src/data/potions.js';
 import { RELICS } from '../src/data/relics.js';
-import { CLASSIC, decide, POLICIES } from './agent.mjs';
+import { BEACONS, BUILDS, CLASSIC, decide, POLICIES } from './agent.mjs';
 import { drive, record, recordText, replay } from './replay.mjs';
 
 export const playRun = (seed, { char = 'lan', policy = 'plan', diff = 'fair', opt, watch } = {}) => drive(newRun({ seed, char, diff }), run => decide(run, policy, opt), watch);
@@ -93,6 +97,17 @@ class Tally {
   }
 }
 
+/** 把另一段种子的统计并进来：计数相加，样本接上，最值取大。两段须按种子先后合并。 */
+function merge(a, b) {
+  for (const [k, v] of Object.entries(b)) {
+    if (k === 'longest') { if (v.turns > a.longest.turns) a.longest = v; } else if (k === 'busiest') { if (v.plays > a.busiest.plays) a.busiest = v; }
+    else if (Array.isArray(v)) a[k] = k === 'passed' ? v.map((n, i) => n + a[k][i]) : [...(a[k] || []), ...v];
+    else if (v && typeof v === 'object') merge(a[k] ||= {}, v);
+    else a[k] = (a[k] || 0) + v;
+  }
+  return a;
+}
+
 const NONE = '无样本';
 const sum = l => l.reduce((a, b) => a + b, 0);
 const q = (l, p) => (l?.length ? [...l].sort((a, b) => a - b)[Math.min(l.length - 1, Math.floor(l.length * p))] : NONE);
@@ -130,7 +145,7 @@ function report(t, head, { start, cards }) {
   say(`最长战斗：${t.longest.turns} 回合（种子 ${t.longest.seed}，${t.longest.at}）；单回合出牌最多 ${t.busiest.plays} 张（种子 ${t.busiest.seed}，${t.busiest.at}）`);
 }
 
-export function batch({ char, policy, diff = 'fair', start, runs, save, trace, opt, quiet, cards, tag = '' }) {
+export function batch({ char, policy, diff = 'fair', start, runs, save, trace, opt }) {
   const t = new Tally();
   for (let s = start; s < start + runs; s++) {
     const seed = String(s), watch = t.watcher(seed);
@@ -138,22 +153,37 @@ export function batch({ char, policy, diff = 'fair', start, runs, save, trace, o
     t.close(seed, r);
     const bad = r.end === 'error' || r.end === 'limit';
     if (!save && !bad) continue;
-    const dir = save || tmpdir(), file = `${dir}/${char}-${policy}${diff === 'fair' ? '' : `-${diff}`}-${seed}-${r.end}.json`;
+    const dir = save || tmpdir(), file = `${dir}/${char}-${opt?.build || policy}${diff === 'fair' ? '' : `-${diff}`}-${seed}-${r.end}.json`;
     mkdirSync(dir, { recursive: true });
-    writeFileSync(file, recordText(record({ seed, char, diff, policy }, r)));
+    writeFileSync(file, recordText(record({ seed, char, diff, policy, opt }, r)));
     if (bad) console.error(`种子 ${seed} ${r.end === 'limit' ? '超限' : '异常'}：${r.error}。完整动作见 ${file}`);
   }
-  if (!quiet) report(t, `${CHARACTERS[char].name}｜${DIFFS[diff].name}｜${POLICIES[policy]}${tag}`, { start, cards });
   return t;
 }
 
-/** 消融实验：只换一项选择，其余与规划代理相同，用来看这项选择值多少。 */
-const ABLATE = {
-  beacon: v => ({ beacon: [v, ...['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'].filter(k => k !== v)] }),
-  charter: v => ({ charter: v }),
-};
+/** 消融与构筑对照：只换一项选择，其余与原代理相同。航标的 fit 按牌组挑，random 按种子随机挑。 */
+const ABLATE = { beacon: [...BEACONS, 'fit', 'random'], charter: ['gold', 'plain'], build: Object.keys(BUILDS), favor: PERMANENT.map(c => c.id), avoid: PERMANENT.map(c => c.id), mail: ['never'], shop: ['relic', 'card', 'remove', 'potion'] };
 
-if (process.argv[1]?.endsWith('simulate.mjs')) {
+const loadPatch = file => (file ? import(pathToFileURL(file)) : null);
+/** 把一段种子切成小块交给几个线程，按种子次序合并。 */
+async function spread(o, jobs) {
+  const size = Math.max(1, Math.ceil(o.runs / (jobs * 3))), parts = [];
+  for (let s = o.start; s < o.start + o.runs; s += size) parts.push({ ...o, start: s, runs: Math.min(size, o.start + o.runs - s) });
+  const out = []; let next = 0;
+  await Promise.all(Array.from({ length: Math.min(jobs, parts.length) }, async () => {
+    while (next < parts.length) {
+      const i = next++;
+      out[i] = await new Promise((ok, no) => new Worker(new URL(import.meta.url), { workerData: { sim: parts[i] } }).on('message', ok).on('error', no));
+    }
+  }));
+  return out.reduce(merge, new Tally());
+}
+if (!isMainThread && workerData?.sim) {
+  await loadPatch(workerData.sim.patch);
+  parentPort.postMessage({ ...batch({ ...workerData.sim }) });
+}
+
+if (isMainThread && process.argv[1]?.endsWith('simulate.mjs')) {
   const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? d : process.argv[i + 1]; };
   const file = arg('replay');
   if (file) {
@@ -166,12 +196,17 @@ if (process.argv[1]?.endsWith('simulate.mjs')) {
     if (!(opts.runs > 0) || !Number.isInteger(opts.start)) { console.error('--runs 与 --seed 要是整数'); process.exit(2); }
     let opt, tag = '';
     for (const k of Object.keys(ABLATE)) if (arg(k)) {
-      if (!({ beacon: ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'], charter: ['gold', 'plain'] })[k].includes(arg(k))) { console.error(`--${k} 的值不对`); process.exit(2); }
-      opt = { ...opt, ...ABLATE[k](arg(k)) }; tag += `｜消融 ${k}=${arg(k)}`;
+      if (!ABLATE[k].includes(arg(k))) { console.error(`--${k} 可用：${ABLATE[k].join('、')}`); process.exit(2); }
+      opt = { ...opt, [k]: arg(k) }; tag += `｜消融 ${k}=${arg(k)}`;
     }
+    if (opt?.build && arg('char') !== BUILDS[opt.build].char) { console.error(`这条构筑要配 --char ${BUILDS[opt.build].char}`); process.exit(2); }
+    const patch = arg('patch'), jobs = opts.trace ? 1 : Math.max(1, Number(arg('jobs', availableParallelism())) || 1);
+    await loadPatch(patch);
+    if (patch) tag += `｜补丁 ${patch.split('/').at(-1)}`;
     const out = {};
     for (const diff of choose(arg('difficulty', 'fair'), DIFFS)) for (const char of choose(arg('char', 'all'), CHARACTERS)) for (const policy of choose(arg('policy', 'plan'), POLICIES, CLASSIC)) {
-      const t = batch({ char, policy, diff, opt, tag, ...opts });
+      const o = { char, policy, diff, opt, ...opts }, t = jobs > 1 ? await spread({ ...o, patch }, jobs) : batch({ ...o });
+      report(t, `${CHARACTERS[char].name}｜${DIFFS[diff].name}｜${POLICIES[policy]}${tag}`, opts);
       out[`${char}/${policy}/${diff}`] = t;
       if (t.end.error || t.end.limit) process.exitCode = 1;
     }

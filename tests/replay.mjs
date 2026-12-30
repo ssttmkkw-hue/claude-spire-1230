@@ -10,13 +10,14 @@ const cards = l => l.map(k => `${k.uid}${k.up ? '+' : ''}${k.letter ? '@' : ''}`
 
 /** 摘要的各个字段。能直接看懂的写原值，牌堆次序、奖励与货架写短校验值。all 覆盖整份状态，兜住没有单列的字段。 */
 export const FIELDS = ['阶段', '位置', '生命', '金币', '牌组', '遗物', '药水', '回合', '能量与资源', '玩家状态', '手牌', '牌堆', '敌人', '节点内容', '随机游标', '整份状态'];
-export function digest(run) {
+/** 整份状态的校验值不含存档版本：字段没变、只升版本号时，记录仍可比对。第 5 版记录含版本号，重放时照旧代入。 */
+export function digest(run, v = 0) {
   const c = run.combat, p = c?.player;
   return [
     run.phase, `${run.act}-${run.floor}${run.at?.slice(-1) ?? ''}`, `${run.hp}/${run.maxHp}`, run.gold, short(run.deck), run.relics.length, run.potions.map(x => x ?? '').join(' '),
     c ? c.turn : '', c ? `${c.energy} ${c.color} ${c.buds}` : '', p ? `${p.block} ${p.str} ${p.dex} ${p.weak} ${p.vuln} ${p.poison}` : '',
     c ? cards(c.hand) : '', c ? short([c.draw, c.discard, c.exhaust, c.powers, c.envelope]) : '', c ? c.enemies.map(e => `${e.hp}:${e.block}:${e.poison}:${e.phase}${e.move}`).join(' ') : '',
-    short([run.reward, run.shop, run.event, run.rest, run.charter, run.interlude]), short(run.rng), short({ ...run, runId: '' }),
+    short([run.reward, run.shop, run.event, run.rest, run.charter, run.interlude]), short(run.rng), short({ ...run, v, runId: '' }),
   ].map(String);
 }
 
@@ -45,12 +46,12 @@ const outcome = run => ({ act: run.act, floor: run.floor, hp: run.hp, gold: run.
 const routeOf = (run, uids) => run.path.map((p, i) => cut({ node: p.id, type: p.type, foes: p.foes, uids: uids[i], turns: p.turns, event: p.event }));
 
 /** 把一局写成可以脱离代理重放的完整记录。 */
-export function record({ seed, char, diff, policy, start }, r) {
+export function record({ seed, char, diff, policy, opt, start }, r) {
   const steps = [], uids = {};
   let run = start || newRun({ seed, char, diff });
   for (const a of r.actions) { const k = act(run, a); if (!k.ok) break; run = k.run; steps.push(digest(run).join('|')); if (run.combat) uids[run.path.length - 1] = run.combat.enemies.map(e => e.uid); }
   return {
-    rules: RULES_VERSION, seed, char, diff, policy, end: r.end, ...(r.error ? { error: r.error } : {}), count: r.actions.length,
+    rules: RULES_VERSION, seed, char, diff, policy, ...(opt ? { opt } : {}), end: r.end, ...(r.error ? { error: r.error } : {}), count: r.actions.length,
     route: routeOf(r.run, uids), deck: r.run.deck.map(c => `${c.uid} ${c.id}${c.up ? '+' : ''}`), relics: r.run.relics.map(k => k.id), potions: r.run.potions,
     expect: outcome(r.run), actions: r.actions, steps,
   };
@@ -77,7 +78,7 @@ export function replay(log, { rules = RULES_VERSION } = {}) {
     if (!r.ok) return fail(`第 ${i + 1} 步 ${JSON.stringify(a)} 被规则拒绝：${r.error}`, run, where);
     run = r.run;
     if (!log.steps) continue;
-    const now = digest(run), want = log.steps[i].split('|'), k = now.findIndex((v, j) => v !== want[j]);
+    const now = digest(run, log.rules === 5 ? 5 : 0), want = log.steps[i].split('|'), k = now.findIndex((v, j) => v !== want[j]);
     if (k >= 0) {
       const fields = FIELDS.filter((_, j) => now[j] !== want[j]);
       return fail(`第 ${i + 1} 步 ${JSON.stringify(a)} 之后首次分歧：${FIELDS[k]}，记录 ${want[k] || '空'}，实际 ${now[k] || '空'}。不同的字段共 ${fields.length} 项：${fields.join('、')}`, run, { ...where, field: FIELDS[k], fields, want: want[k], got: now[k], after: { ...run.rng } });

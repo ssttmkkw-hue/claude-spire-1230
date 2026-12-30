@@ -234,12 +234,12 @@ test('遗物：风标、缆扣、信纸、茶盏、日轮、航标', () => {
   const m = scene({ relics: ['tidemast'] });
   eq(m.c.energy, 4);
   const f = scene({ relics: ['fireflycoach'], draw: Array(20).fill('shuttle') });
-  f.end(); eq(f.c.hand.length, 4); f.end(); eq(f.c.hand.length, 7);
+  f.end(); eq(f.c.hand.length, 5); f.end(); eq(f.c.hand.length, 7);
   const g = scene({ relics: ['moongovernor'], hand: Array(7).fill('eaves'), foe: { hp: 200 } });
-  for (let i = 0; i < 6; i++) g.play('eaves');
+  for (let i = 0; i < 4; i++) g.play('eaves');
   assert.throws(() => g.play('eaves'), RuleError);
   const d = scene({ relics: ['dawnport'] });
-  eq(d.p.str, 2); eq(d.p.dex, 2);
+  eq(d.p.str, 3); eq(d.p.dex, 3);
 });
 
 test('药水：直伤无视格挡，满血不可喝，空槽报错', () => {
@@ -303,13 +303,13 @@ const EXPECT = {
   sixshears: { dmg: [17, 20], color: [1, 1] }, skywell: { cost: [1, 0] }, ribbon: {}, longday: { cost: [2, 2] },
   sevenwindow: { dmg: [21, 28], color: [0, 0], cost: [2, 2] }, kitedock: { block: [8, 8], color: [8, 8], cost: [1, 0], exhaust: true },
   cornerstone: { dmg: [8, 11] },
-  twinkites: { dmg: [6, 9] }, dawnmist: { color: [5, 7], hand: [2, 2] }, skyport: { color: [6, 8], cost: [0, 0], exhaust: true },
+  twinkites: { dmg: [6, 9] }, dawnmist: { color: [5, 7], hand: [2, 2] }, skyport: { color: [7, 8], cost: [0, 0], exhaust: true },
   sunsetnet: { block: [14, 18], cost: [2, 2] }, cloudruler: { dmg: [8, 8] }, lowpass: { weak: [1, 2], block: [4, 6] },
   shuttlebox: { hand: [2, 3], exhaust: true }, duskgather: { dmg: [22, 26], color: [0, 0], cost: [2, 2] }, lampship: { block: [7, 10] },
-  wavecrest: { dmg: [11, 15], weak: [1, 1], cost: [2, 2] }, windsleeve: { color: [2, 2], cost: [-1, -1], hand: [1, 2], exhaust: true },
+  wavecrest: { dmg: [11, 15], weak: [1, 1], cost: [2, 2] }, windsleeve: { color: [2, 2], cost: [-1, -1], hand: [2, 3], exhaust: true },
   prismpedal: { dmg: [9, 13], str: [1, 1] }, cloudtailor: {}, clearsign: {}, thousandsails: { dmg: [21, 21], cost: [3, 2] },
   dawnlower: { block: [18, 24], dex: [2, 2], cost: [2, 2], exhaust: true }, sandfold: { block: [7, 10] },
-  bellpaddle: { dmg: [4, 8], cost: [0, 0], exhaust: true }, bridgenote: { cost: [1, 0], hand: [1, 1], nextEnergy: [1, 1], exhaust: true },
+  bellpaddle: { dmg: [7, 11], cost: [0, 0], exhaust: true }, bridgenote: { cost: [1, 0], hand: [1, 1], nextEnergy: [2, 2], exhaust: true },
   calmsail: { weak: [1, 1], block: [4, 8] }, twoshores: {}, dawnbell: { block: [13, 18], cost: [2, 2], nextEnergy: [1, 1], nextDraw: [2, 2], exhaust: true },
   starrite: { cost: [2, 1] },
   dewsling: { dmg: [6, 9] }, reedcape: { block: [6, 9] }, springvial: { dmg: [4, 4], poison: [3, 5] }, naphouse: { block: [5, 8], buds: [6, 6] },
@@ -318,9 +318,9 @@ const EXPECT = {
   amberfruit: { dmg: [14, 18], cost: [2, 2] }, nutshell: { block: [13, 17], buds: [5, 5], cost: [2, 2] }, vinetug: { weak: [1, 2], poison: [2, 3] },
   greenstamp: { dmg: [8, 12] }, lampmoth: { dmg: [3, 5], cost: [0, 0] }, seedpack: { hand: [2, 3], exhaust: true },
   earlybloom: { buds: [3, 3], block: [6, 6], poison: [2, 2], cost: [1, 0], blooms: [1, 1] }, vinecabin: {}, veinrub: { dmg: [7, 10] }, drizzle: {},
-  moonshears: { dmg: [18, 21], buds: [1, 1] }, mossguest: { block: [8, 12] }, airing: { hand: [2, 2], buds: [4, 6], pick: true },
+  moonshears: { dmg: [21, 24], buds: [1, 1] }, mossguest: { block: [8, 12] }, airing: { hand: [2, 2], buds: [4, 6], pick: true },
   hushspores: { poison: [4, 6], weak: [1, 1], cost: [2, 2] }, streamsow: { dmg: [12, 16], poison: [4, 4], cost: [2, 2] },
-  mistsprout: { buds: [2, 2], cost: [-1, -1], hand: [1, 2], exhaust: true }, summerhall: { cost: [2, 2] },
+  mistsprout: { buds: [2, 2], cost: [-1, -1], hand: [2, 3], exhaust: true }, summerhall: { cost: [2, 2] },
   bellfeast: { poison: [9, 12], buds: [1, 1], block: [6, 6], cost: [2, 2], blooms: [1, 1], exhaust: true }, glassroots: { block: [12, 12], cost: [2, 1] },
   forestmail: {}, petalrise: { dmg: [15, 21], cost: [2, 2] }, rainpick: { buds: [3, 3], block: [6, 6], poison: [2, 2], hand: [2, 2], cost: [1, 0], blooms: [1, 1], exhaust: true },
   petal: { block: [2, 2], buds: [5, 5], cost: [0, 0], exhaust: true },
@@ -427,7 +427,7 @@ test('下回合能量与抽牌只兑现一次，两岸邮差不吃敏捷', () =>
   s.play('twoshores'); s.play('dawnbell'); s.play('bridgenote');
   eq(s.p.block, 16);
   s.mail('shuttle'); eq(s.p.block, 20);
-  s.end(); eq(s.c.energy, 5); eq(s.c.hand.length, 7);
+  s.end(); eq(s.c.energy, 6); eq(s.c.hand.length, 7);
   s.end(); eq(s.c.energy, 3); eq(s.c.hand.length, 5);
 });
 

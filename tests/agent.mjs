@@ -1,14 +1,16 @@
 // 代理都只读玩家可见信息。规划代理用界面同款预览搜索出牌顺序，基线代理只看眼前伤害。
 // 除战斗内出牌外，选路、交易与拿牌规则相同，便于对照。
 // plan 与 base 是第 3 轮以来的历史对照，出牌逻辑不再改动。base 领取和购买药水，却从不使用，解读它的胜率时要记得这一点。
+// step 是规划代理的弱化版：同样的估值与用药，但每次只比较下一步，不搜索出牌顺序，更接近没有逐步推演习惯的玩家。
 // guard 是另加的对照：与 base 完全相同，只在结束回合会倒下、或残血时喝药。它的结果单独列出，不与 base 合并。
 import { CARDS } from '../src/data/cards.js';
 import { ENEMIES } from '../src/data/enemies.js';
 import { forecast, needsTarget, playBlocked, mailBlocked, previewAction } from '../src/core/combat.js';
 import { nodeById, reachable, routesFrom } from '../src/core/map.js';
-import { canUpgrade, charterOpen, charterTargets, optionBlocked, pickReason, removePrice, sleepAmount } from '../src/core/run.js';
+import { canUpgrade, charterOpen, charterTargets, MIN_DECK, optionBlocked, pickReason, removePrice, sleepAmount } from '../src/core/run.js';
 import { EVENTS } from '../src/data/events.js';
 import { POTIONS } from '../src/data/potions.js';
+import { hashText } from '../src/core/rng.js';
 
 const CARD_VALUE = {
   sixshears: 9, ribbon: 6, longday: 8, sevenwindow: 9, cloudparcel: 7, bluesail: 7, finchtail: 5, rainbowline: 6,
@@ -37,14 +39,14 @@ function evaluate(run, f) {
   return later - foe - f.loss * low + c.color * 0.9 + c.buds * 1.6 + powers + left * 3 + Math.min(c.envelope ? 4 + score(c.envelope) * 0.5 : 0, 9);
 }
 
-/** 深度优先搜索；遇到未知抽牌即停，由下一步重新规划。 */
-export function planCombat(run) {
+/** 深度优先搜索；遇到未知抽牌即停，由下一步重新规划。reach 为最多往后看几步。 */
+export function planCombat(run, reach = 6, mail = true) {
   let best = { s: -Infinity, seq: [{ type: 'endTurn' }] }, budget = 260;
   const visit = (state, seq, depth) => {
     const f = state.combat.result ? { loss: 0 } : forecast(state);
     const s = evaluate(state, f) - depth * 0.01;
     if (s > best.s) best = { s, seq: [...seq, { type: 'endTurn' }] };
-    if (state.combat.result || depth >= 6) return;
+    if (state.combat.result || depth >= reach) return;
     const seen = new Set();
     for (const card of state.combat.hand) {
       if (!card.id || budget <= 0) continue;
@@ -54,7 +56,7 @@ export function planCombat(run) {
       const targets = needsTarget(CARDS[card.id]) ? state.combat.enemies.filter(e => e.hp > 0).map(e => e.uid) : [undefined];
       const actions = [];
       if (!playBlocked(state, card)) actions.push(...targets.map(target => ({ type: 'play', uid: card.uid, target })));
-      if (!mailBlocked(state, card)) actions.push({ type: 'mail', uid: card.uid });
+      if (mail && !mailBlocked(state, card)) actions.push({ type: 'mail', uid: card.uid });
       for (const a of actions) {
         budget--;
         const r = previewAction(state, a);
@@ -87,10 +89,10 @@ export function planCombat(run) {
 // 同一份计划在状态未被他人改动时逐步执行，避免每步重算。
 let plan = { seq: [], seed: null, rev: -1 };
 const keyOf = run => `${run.runId}/${run.seed}/${run.char}/${run.diff}`;
-function nextCombatStep(run) {
-  const { pending } = run.combat;
-  if (pending) return { type: 'choose', uid: [...pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid };
-  if (!(plan.seed === keyOf(run) && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run), seed: keyOf(run) };
+const pickDiscard = run => ({ type: 'choose', uid: [...run.combat.pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid });
+function nextCombatStep(run, mail) {
+  if (run.combat.pending) return pickDiscard(run);
+  if (!(plan.seed === keyOf(run) && plan.rev === run.rev && plan.seq.length)) plan = { seq: planCombat(run, 6, mail), seed: keyOf(run) };
   const [a, ...seq] = plan.seq;
   plan = { seq, seed: keyOf(run), rev: run.rev + 1 };
   return a;
@@ -102,7 +104,7 @@ const keep = c => (CARDS[c.id].rarity === 'temp' ? 3 : score(c)) + (c.letter ? 1
 /** 基线：按可支付的最高即时伤害出牌，剩余能量换格挡，再打不要钱的牌。只在余能时寄最贵的一张。 */
 function baselineStep(run) {
   const c = run.combat;
-  if (c.pending) return { type: 'choose', uid: [...c.pending.hand].sort((a, b) => keep(a) - keep(b) || a.uid - b.uid)[0].uid };
+  if (c.pending) return pickDiscard(run);
   const foes = c.enemies.filter(e => e.hp > 0), options = [];
   for (const card of c.hand) {
     if (playBlocked(run, card)) continue;
@@ -136,10 +138,38 @@ function guardStep(run) {
 const worst = (run, mode) => run.deck.filter(c => !pickReason(mode, c, run)).sort((a, b) => score(a) - score(b) || a.uid - b.uid)[0];
 const forgePick = run => run.deck.filter(canUpgrade).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0];
 
-export const POLICIES = { plan: '规划代理', base: '基线代理（不用药）', guard: '基线代理＋保命用药' };
+/* ---------- 构筑与航标的对照 ---------- */
+
+/** 两名角色各两条构筑。拿牌和买牌时，成员多 2 分；出牌、选路与交易照旧。 */
+export const BUILDS = {
+  burst: { char: 'lan', name: '蓄色爆发', cards: ['sixshears', 'duskgather', 'sevenwindow', 'kitedock', 'rainbowline', 'dawnmist', 'longday', 'skyport', 'prismpedal', 'cloudparcel'] },
+  trickle: { char: 'lan', name: '分次花费', cards: ['ribbon', 'skywell', 'bluesail', 'goldwhistle', 'lampship', 'thousandsails', 'cloudtailor', 'eaves', 'shuttlebox', 'windsleeve'] },
+  venom: { char: 'ling', name: '传毒', cards: ['mintwax', 'veinrub', 'glassroots', 'fluffrain', 'vinetug', 'hushspores', 'bellfeast', 'streamsow', 'amberfruit', 'forestmail', 'drizzle'] },
+  blossom: { char: 'ling', name: '催花', cards: ['budlantern', 'earlybloom', 'vinecabin', 'petalrise', 'summerhall', 'rainpick', 'brooksprout', 'greenstamp', 'nutshell', 'wakestaff', 'seedpack'] },
+};
+const wish = (c, { build, favor, avoid }) => (favor === c.id ? 9 : avoid === c.id ? -9 : score(c)) + (build ? (BUILDS[build].cards.includes(c.id) ? 2 : 0) : 0);
+
+export const BEACONS = ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'];
+/** 按牌组选航标：重牌多要能量，便宜牌多要抽牌，多段攻击与格挡牌多要力量敏捷，零费牌多就避开限牌。 */
+function fitBeacon(run, ids) {
+  const defs = run.deck.map(c => ({ ...CARDS[c.id], pay: Array.isArray(CARDS[c.id].cost) ? CARDS[c.id].cost[c.up ? 1 : 0] : CARDS[c.id].cost }));
+  const share = f => defs.filter(f).length / defs.length;
+  const multi = share(d => d.fx.some(e => e.times || e.each || e.after)), heavy = share(d => d.pay >= 2), free = share(d => d.pay === 0), guard = share(d => d.fx.some(e => e.op === 'block'));
+  const worth = { tidemast: 5 + heavy * 8, moongovernor: 5 + heavy * 8 - free * 12, fireflycoach: 4 + free * 10 + (run.relics.some(r => ['tidemast', 'moongovernor'].includes(r.id)) ? 3 : 0), dawnport: 2 + multi * 10 + guard * 6 };
+  return [...ids].sort((a, b) => worth[b] - worth[a] || a.localeCompare(b))[0];
+}
+function pickBeacon(run, ids, how) {
+  if (how === 'fit') return fitBeacon(run, ids);
+  if (how === 'random') return ids[hashText(`${run.seed}/${run.act}/航标`) % ids.length];
+  const order = how ? [how, ...BEACONS.filter(k => k !== how)] : BEACONS;
+  return [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+}
+
+export const POLICIES = { plan: '规划代理', step: '只看一步的代理', base: '基线代理（不用药）', guard: '基线代理＋保命用药' };
 /** 没有指明时跑的两种历史对照。 */
 export const CLASSIC = ['plan', 'base'];
-/** opt 只供消融实验：beacon 指定航标取舍次序，charter 固定委托种类。不给时与历史代理相同。 */
+/** opt 只供消融实验：beacon 指定航标取舍，charter 固定委托种类，build 指定构筑，favor 让某一张牌见到就拿（估 9 分），avoid 让它永远不拿，
+    mail 为 never 时规划类代理从不寄信，shop 指定进店先花钱在哪一类上。不给时与历史代理相同。 */
 export function decide(run, policy = 'plan', opt = {}) {
   switch (run.phase) {
     case 'map': {
@@ -152,17 +182,17 @@ export function decide(run, policy = 'plan', opt = {}) {
     }
     case 'charter': return { type: 'charter', kind: opt.charter || (run.act < 3 ? 'gold' : 'plain') };
     case 'delivery': return run.charter.state === 'ready' ? { type: 'deliver', uid: charterTargets(run).sort((a, b) => score(b) - score(a) || a.uid - b.uid)[0].uid } : { type: 'leaveDelivery' };
-    case 'combat': return policy === 'base' ? baselineStep(run) : policy === 'guard' ? guardStep(run) : nextCombatStep(run);
+    case 'combat': if (policy === 'step') return run.combat.pending ? pickDiscard(run) : planCombat(run, 1, opt.mail !== 'never')[0];
+      return policy === 'base' ? baselineStep(run) : policy === 'guard' ? guardStep(run) : nextCombatStep(run, opt.mail !== 'never');
     case 'reward': {
       const r = run.reward;
       if (r.potion && run.potions.includes(null)) return { type: 'takePotion' };
       if (r.cards) {
-        const ranked = r.cards.map((c, i) => [score(c) - run.deck.filter(d => d.id === c.id).length * 1.5, i]).sort((a, b) => b[0] - a[0]);
+        const ranked = r.cards.map((c, i) => [wish(c, opt) - run.deck.filter(d => d.id === c.id).length * 1.5, i]).sort((a, b) => b[0] - a[0]);
         return ranked[0][0] >= (run.deck.length > 17 ? 6 : 4) ? { type: 'takeCard', index: ranked[0][1] } : { type: 'skipCard' };
       }
       if (r.relics.length) {
-        const order = opt.beacon || ['tidemast', 'fireflycoach', 'moongovernor', 'dawnport'];
-        const i = r.relics.map((id, k) => [order.indexOf(id), k]).sort((a, b) => a[0] - b[0])[0][1];
+        const i = r.relics.indexOf(pickBeacon(run, r.relics, opt.beacon));
         return { type: 'takeRelic', index: i };
       }
       return { type: 'leaveReward' };
@@ -170,13 +200,13 @@ export function decide(run, policy = 'plan', opt = {}) {
     case 'interlude': return { type: 'sail' };
     case 'shop': {
       const s = run.shop;
-      const relic = s.relics.findIndex(r => !r.sold && r.price <= run.gold);
-      if (relic >= 0) return { type: 'buyRelic', index: relic };
-      const card = s.cards.findIndex(c => !c.sold && c.price <= run.gold && score(c) >= 7);
-      if (card >= 0) return { type: 'buyCard', index: card };
-      if (!s.removed && run.gold >= removePrice(run)) return { type: 'removeCard', uid: worst(run, 'remove').uid };
-      const potion = s.potions.findIndex(p => !p.sold && p.price <= run.gold);
-      if (potion >= 0 && run.potions.includes(null)) return { type: 'buyPotion', index: potion };
+      const wares = {
+        relic: () => { const i = s.relics.findIndex(r => !r.sold && r.price <= run.gold); return i >= 0 && { type: 'buyRelic', index: i }; },
+        card: () => { const i = s.cards.findIndex(c => !c.sold && c.price <= run.gold && wish(c, opt) >= 7); return i >= 0 && { type: 'buyCard', index: i }; },
+        remove: () => !s.removed && run.gold >= removePrice(run) && run.deck.length > MIN_DECK && { type: 'removeCard', uid: worst(run, 'remove').uid },
+        potion: () => { const i = s.potions.findIndex(p => !p.sold && p.price <= run.gold); return i >= 0 && run.potions.includes(null) && { type: 'buyPotion', index: i }; },
+      };
+      for (const k of [...(opt.shop ? [opt.shop] : []), 'relic', 'card', 'remove', 'potion']) { const a = wares[k](); if (a) return a; }
       return { type: 'leaveShop' };
     }
     case 'rest':

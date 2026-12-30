@@ -99,7 +99,7 @@ test('旧单槽存档：读得出就迁移，第一次写成后移走旧键；�
   const saves = JSON.parse(readFileSync(new URL('./fixtures/old-saves.json', import.meta.url), 'utf8'));
   for (const [name, old] of Object.entries(saves)) {
     const d = disk(), text = JSON.stringify({ v: old.v, meta: { ms: 9 }, run: old }); d.setItem('fengji.run', text);
-    const s = new Store(d), got = s.load(); eq(got.error, undefined, name); eq(got.migrated, true); eq(got.meta.ms, 9); eq(got.run.diff, 'fair'); eq(d.getItem('fengji.run'), text, '读取不改原文');
+    const s = new Store(d), got = s.load(); eq(got.error, undefined, name); eq(got.migrated, true); eq(got.meta.ms, 9); eq(got.run.diff, old.v < 5 ? 'fair' : old.diff); eq(d.getItem('fengji.run'), text, '读取不改原文');
     s.adopt(got); eq(s.save(got.run), true); eq(d.getItem('fengji.run'), null); assert.deepEqual(new Store(d).load().run, JSON.parse(JSON.stringify(got.run)), name);
   }
   const d = disk(); d.setItem('fengji.run', '{"v":4,"run":{"v":4}}'); const s = new Store(d), got = s.load();

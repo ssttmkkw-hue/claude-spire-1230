@@ -17,8 +17,8 @@ function fight(diff, foes, { foe = {}, player = {}, char = 'lan', kind = 'normal
 }
 const end = run => { const ev = []; new Battle(run, { ev }).endTurn(); return ev; };
 
-test('评审给出的固定样例', () => {
-  const want = { novice: [27, 5, 100, 50, 7, 88, 1], fair: [32, 6, 118, 59, 8, 88, 0], gale: [36, 7, 132, 66, 9, 68, 0] };
+test('固定样例：风扣团子与吞霞风琴船在三档下的生命、首击与阈值', () => {
+  const want = { novice: [37, 8, 141, 70, 11, 88, 1], fair: [44, 9, 166, 83, 12, 88, 0], gale: [49, 10, 186, 93, 13, 68, 0] };
   for (const [diff, [bun, hit, ship, line, first, gold, dew]] of Object.entries(want)) for (const char of ['lan', 'ling']) {
     const run = newRun({ seed: 'x', char, diff });
     eq(run.gold, gold); eq(run.potions.filter(p => p === 'honeydew').length, dew); eq(validateRun(run), null);
@@ -39,8 +39,8 @@ test('每段攻击都改，至少为 1；格挡、力量与状态层数不变；
 });
 
 test('修正先于力量与倍率，多段逐段生效', () => {
-  // 盐花螺第二招 5×2。凌风：floor((5 + 1 + 2) × 1.4) = 11；见习：floor((5 − 1 + 2) × 1.4) = 8。
-  for (const [diff, n] of [['novice', 8], ['fair', 9], ['gale', 11]]) {
+  // 盐花螺第二招 8×2。凌风：floor((8 + 1 + 2) × 1.4) = 15；见习：floor((8 − 1 + 2) × 1.4) = 12。
+  for (const [diff, n] of [['novice', 12], ['fair', 14], ['gale', 15]]) {
     const run = fight(diff, ['saltconch'], { foe: { move: 1, str: 2 }, player: { vuln: 2 } }), f = forecast(run), uid = run.combat.enemies[0].uid;
     assert.deepEqual(f.foes[uid].hits, [n, n]); const hp = run.hp, ev = end(run);
     assert.deepEqual(ev.filter(e => e.t === 'hurt').map(e => e.dmg), [n, n]); eq(hp - run.hp, n * 2);
@@ -48,7 +48,7 @@ test('修正先于力量与倍率，多段逐段生效', () => {
 });
 
 test('蓄势预告、转阶段与实际命中一致', () => {
-  for (const [diff, big, n] of [['novice', 20, 17], ['fair', 21, 18], ['gale', 22, 19]]) {
+  for (const [diff, big, n] of [['novice', 31, 26], ['fair', 32, 27], ['gale', 33, 28]]) {
     const run = fight(diff, ['mistbeak'], { foe: { move: 2 } }), e = run.combat.enemies[0];
     eq(chargedHit(run, e).n, big); end(run); eq(moveOf(e)[0].n, big); assert.deepEqual(end(run).filter(x => x.t === 'hurt').map(x => x.dmg), [big]);
     const boss = fight(diff, ['organship'], { kind: 'boss' }), b = boss.combat.enemies[0]; b.hp = phaseLine(b) + 1;

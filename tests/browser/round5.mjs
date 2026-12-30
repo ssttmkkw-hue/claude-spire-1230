@@ -54,12 +54,12 @@ const seek = async (sel, k, max = 80) => { for (let i = 0; i < max; i++) { if (a
 const door = (type, n, patch = {}, char = 'lan') => { const r = newRun({ seed: '8', char }); Object.assign(r, { act: n, phase: 'map', map: templateMap(n), events: [], gold: 300, ...patch }); const to = r.map.nodes.find(k => k.type === type); if (to.floor > 1) r.at = r.map.nodes.find(k => k.next.includes(to.id)).id; return act(r, { type: 'travel', node: to.id }).run; };
 const duo = (n = 1, char = 'lan') => door('normal', n, { enc: { queue: [2], last: null, elites: [] } }, char);
 const setHand = (run, ids) => { const c = run.combat; c.hand = ids.map(id => ({ uid: run.nextUid++, id: id.replace('+', ''), up: id.endsWith('+'), src: null })); return Object.fromEntries(c.hand.map(k => [k.id, k.uid])); };
-/** 第 2.4 节的固定局面。 */
+/** 第 2.4 节的固定局面。陶偶现在攻 15，带 1 层虚弱后为 11，正好等于前一路攒下的 11 格挡。 */
 const fixed = () => {
   const run = door('elite', 1, { enc: { queue: [], last: null, elites: ['mistbeak'] } }), c = run.combat, h = setHand(run, ['rainbowline', 'sailknot', 'sixshears', 'cloudparcel', 'shuttle']);
   Object.assign(c, { energy: 3, color: 1, draw: ['cloudparcel', 'sailknot', 'sailknot', 'masttip'].map(id => ({ uid: run.nextUid++, id, up: false, src: null })), discard: [] });
   c.n.receives = 1; run.relics = [{ id: 'gullledger' }]; run.stats.receives = 1; run.stats.received = { shuttle: 1 };
-  Object.assign(c.enemies[0], { id: 'tideidol', hp: 54, maxHp: 68, move: 0, block: 0, str: 0 });
+  Object.assign(c.enemies[0], { id: 'tideidol', hp: 54, maxHp: ENEMIES.tideidol.hp, move: 0, block: 0, str: 0, weak: 1 });
   return { run, h };
 };
 const playCard = async (run, uid, target = run.combat.enemies.find(e => e.hp > 0).uid) => { const a = { type: 'play', uid, target }, want = act(run, a); assert.ok(want.ok, want.error); await perform(run, a, 0); await rev(want.run.rev); assert.deepEqual(await load(), want.run); await idle(); return want.run; };
@@ -99,7 +99,7 @@ try {
     await put(base, { motion: 'std' });
     await click(`.hand .card[data-uid="${h.sixshears}"]`);
     assert.match(await page.eval('document.querySelector(".strip").textContent'), /明天 0 费回手（已减 1），新抽 4 张（不寄则 5）/); await snap('三路比较');
-    assert.match(await page.eval('document.querySelector(".plan.now").textContent'), /失去 10/);
+    assert.match(await page.eval('document.querySelector(".plan.now").textContent'), /失去 11/);
     await click('.strip [data-do="mail"]'); let run = act(base, { type: 'mail', uid: h.sixshears }).run; await rev(run.rev); await idle();
     for (const id of ['rainbowline', 'sailknot', 'shuttle']) run = await playCard(run, h[id]);
     assert.deepEqual([run.combat.player.block, run.combat.color, run.combat.enemies[0].hp], [11, 3, 47]);
@@ -111,19 +111,19 @@ try {
     run = await playCard(run, shears.uid, foe);
     assert.deepEqual([run.combat.energy, run.combat.color, run.combat.enemies[0].hp], [1, 0, 12], '霞团 13，帆剪 7 + 5 × 3 = 22');
     await put(base); let hard = await playCard(base, h.cloudparcel); hard = await playCard(hard, h.shuttle);
-    assert.equal(hard.combat.enemies[0].hp, 32); assert.match(await page.eval('document.querySelector(".strip").textContent'), /失去 10/);
-    await page.sleep(400); await click('.end'); hard = act(hard, { type: 'endTurn' }).run; await rev(hard.rev); assert.equal(hard.hp, base.hp - 10); await idle();
-    report.push(`第 2.4 节两条打法：先寄信防守不失血，抢攻失去 10；前一路终局敌人余 ${run.combat.enemies[0].hp}`);
+    assert.equal(hard.combat.enemies[0].hp, 32); assert.match(await page.eval('document.querySelector(".strip").textContent'), /失去 11/);
+    await page.sleep(400); await click('.end'); hard = act(hard, { type: 'endTurn' }).run; await rev(hard.rev); assert.equal(hard.hp, base.hp - 11); await idle();
+    report.push(`第 2.4 节两条打法：先寄信防守不失血，抢攻失去 11；前一路终局敌人余 ${run.combat.enemies[0].hp}`);
   }
 
   // 三、反馈逐条核对：多段、破盾、毒杀、防守、蓄势、回合开始的全部触发。
   const endOn = async (run, name) => { await put(run, { motion: 'std' }); await watch(); await page.sleep(400); await click('.end'); const want = act(run, { type: 'endTurn' }).run; await rev(want.rev); await idle(); assert.deepEqual(await load(), want, name); return { say: await page.eval('window.__say'), move: await page.eval('window.__move'), want }; };
   if (part(3)) {
-    const r = duo(), [a, b] = r.combat.enemies; Object.assign(r.combat.player, { block: 8 });
-    Object.assign(a, { id: 'tideidol', hp: 68, maxHp: 68, move: 2 }); Object.assign(b, { hp: 4, block: 20, poison: 4, move: 1 });
+    const r = duo(), [a, b] = r.combat.enemies; Object.assign(r.combat.player, { block: 12 });
+    Object.assign(a, { id: 'tideidol', hp: ENEMIES.tideidol.hp, maxHp: ENEMIES.tideidol.hp, move: 2 }); Object.assign(b, { hp: 4, block: 20, poison: 4, move: 1 });
     const { say, move } = await endOn(r, '多段与毒杀');
     const got = say.filter(t => /我(挡下|破盾|−|3 段)/.test(t));
-    assert.deepEqual(got, ['我挡下 6', '我破盾 2', '我−4', '我−6', '我3 段共 10']);
+    assert.deepEqual(got, ['我挡下 9', '我破盾 3', '我−6', '我−9', '我3 段共 15']);
     assert.ok(say.includes('敌中毒 −4')); assert.ok(!move.some(([w, c]) => w === String(b.uid) && /a-(arm|head)/.test(c)), '毒杀的敌人没有出手动作');
     assert.ok(move.some(([w, c]) => w === String(a.uid) && c === 'a-arm'), '陶偶挥臂');
     for (const [id, m, word] of [['windbun', 1, '格挡 +5'], ['mistbeak', 2, '蓄势'], ['foldfinch', 2, null]]) {

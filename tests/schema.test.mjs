@@ -73,7 +73,7 @@ test('起始牌组各 10 张，全部是自己的基础牌，数量与规则一�
     assert.ok(GLOSSARY[who.res.name] && ACTORS[who.id]);
     assert.equal(who[who.res.key === 'color' ? 'colorCap' : 'budCap'], who.res.cap);
   }
-  assert.deepEqual([CHARACTERS.lan.hp, CHARACTERS.ling.hp], [76, 70]);
+  assert.deepEqual([CHARACTERS.lan.hp, CHARACTERS.ling.hp], [80, 64]);
 });
 
 test('每张牌、遗物、药水和敌人都有独立配图，渐变引用存在', () => {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { act, newRun, SAVE_VERSION } from '../src/core/run.js';
+import { foeHp } from '../src/data/diffs.js';
 import { forecast, previewAction, splitDamage } from '../src/core/combat.js';
 import { describe, formula, liveContext, plainText } from '../src/core/describe.js';
 import { templateMap } from '../src/core/map.js';
@@ -124,6 +125,11 @@ test('旧版本真实存档：迁移后有效，且能继续走下去', () => {
   }
   const choice = migrateRun(saves['v3-ling-combat-choice']).combat.pending;
   assert.deepEqual(ids(choice.hand), ids(saves['v3-ling-combat-choice'].combat.pending.hand), '迁移后仍是原来那几张');
+  // 第 6 版提高了敌人生命：打到一半的战斗按比例换算，伤势、阶段与意图都不变。
+  for (const name of ['v5-lan-boss', 'v5-ling-boss-gale']) {
+    const old = saves[name].combat.enemies[0], now = migrateRun(saves[name]).combat.enemies[0], { hp, maxHp, ...rest } = now, { hp: was, maxHp: full, ...before } = old;
+    eq(maxHp, foeHp(ENEMIES[now.id].hp, now.diff)); assert.ok(Math.abs(hp / maxHp - was / full) < 0.01, name); assert.deepEqual(rest, before);
+  }
 });
 
 /* ---------- P1-01、P1-09 伤害与统计 ---------- */
@@ -224,7 +230,7 @@ test('P1-04 加成已计入时只标注计入量，不再重复公式', () => {
   eq(face(lan, 'lampship'), '得 14 格挡（已含花费加成 6）。'); assert.deepEqual(sum(lan, 'lampship'), ['基础 7，花费加 6，敏捷加 1，得 14 格挡']);
   assert.match(face(lan, 'thousandsails'), /已含花费加成 6/);
   const ling = scene({ char: 'ling', hand: ['moonshears', 'glassroots', 'petalrise'], energy: 9, buds: 2, foe: { hp: 200, poison: 5 }, n: { blooms: 2 } });
-  eq(face(ling, 'moonshears'), '花 2 芽灯，造成 14 伤害（已含芽灯加成 8）。'); eq(face(ling, 'glassroots'), '得 17 格挡（已含中毒加成 5）。'); eq(face(ling, 'petalrise'), '造成 7 伤害三次（每段已含开花加成 2）。');
+  eq(face(ling, 'moonshears'), '花 2 芽灯，造成 16 伤害（已含芽灯加成 10）。'); eq(face(ling, 'glassroots'), '得 17 格挡（已含中毒加成 5）。'); eq(face(ling, 'petalrise'), '造成 7 伤害三次（每段已含开花加成 2）。');
   assert.deepEqual(sum(ling, 'petalrise'), ['基础 5，开花加 2，每段得 7 伤害，3 段共 21']);
   lan.c.color = 0; assert.match(face(lan, 'duskgather'), /每花 1 点加 3/);
   assert.match(plainText(describe('duskgather', false)), /造成 10 伤害，每花 1 点加 3/, '战斗外写完整公式');

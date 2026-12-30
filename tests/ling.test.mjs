@@ -49,16 +49,18 @@ test('开花选中毒最多的敌人，并列选最左，跳过倒下的', () =>
   b.hp = 0; s.x.bloom(); eq(c.poison, 7);
 });
 
-test('结束回合的推演计入自动开花与苗盆回血', () => {
+test('结束回合的推演计入自动开花与苗盆的格挡', () => {
   const s = ling({ relics: ['earpot'], buds: 3, run: { hp: 40 } });
   const f = forecast(s.run);
-  eq(f.foes[s.foe.uid].through, 0, '6 攻被开花的 6 格挡下'); eq(f.loss, 0); eq(f.healed, 3);
-  s.end(); eq(s.run.hp, 43); eq(s.foe.poison, 1);
+  eq(f.foes[s.foe.uid].through, 0, '6 攻被开花的 6 格挡下'); eq(f.loss, 0); eq(f.healed, 0);
+  s.end(); eq(s.run.hp, 40); eq(s.foe.poison, 1);
+  // 单靠开花的 6 格挡不够时，苗盆再补 5：6 攻加 5 力量正好全部挡下。
+  const t = ling({ relics: ['earpot'], buds: 3, foe: { str: 5 } }); eq(forecast(t.run).loss, 0); t.c.n.blooms = 1; eq(forecast(t.run).loss, 5);
 });
 
-test('瓷耳苗盆：开战 1 芽灯，每场只有首次开花回血', () => {
-  const s = ling({ relics: ['earpot'], buds: 6, run: { hp: 40 } });
-  s.x.bloom(); eq(s.run.hp, 43); s.x.bloom(); eq(s.run.hp, 43);
+test('瓷耳苗盆：开战 1 芽灯，每场只有首次开花多得 5 格挡，不吃敏捷', () => {
+  const s = ling({ relics: ['earpot'], buds: 6, player: { dex: 3 }, run: { hp: 40 } });
+  s.x.bloom(); eq(s.p.block, 11); s.x.bloom(); eq(s.p.block, 17); eq(s.run.hp, 40);
   eq(newRun({ seed: 'a', char: 'ling' }).relics[0].id, 'earpot');
   eq(scene({ char: 'ling', relics: ['earpot'] }).c.buds, 1);
 });
@@ -115,8 +117,8 @@ test('琥珀垂果、绿邮戳、苔坪来客的条件', () => {
 
 test('月白果剪花至多 3，不开花；没有芽灯也能打', () => {
   const s = ling({ hand: ['moonshears', 'moonshears'], buds: 5, player: { str: 1 } });
-  s.play('moonshears'); eq(200 - s.foe.hp, 6 + 12 + 1); eq(s.c.buds, 2); eq(s.c.n.blooms, 0);
-  s.c.buds = 0; s.play('moonshears'); eq(200 - s.foe.hp, 19 + 7);
+  s.play('moonshears'); eq(200 - s.foe.hp, 6 + 15 + 1); eq(s.c.buds, 2); eq(s.c.n.blooms, 0);
+  s.c.buds = 0; s.play('moonshears'); eq(200 - s.foe.hp, 22 + 7);
 });
 
 test('琉璃根网计入存活敌人的中毒总和，最多 16；千瓣升空最多加 5', () => {
@@ -217,7 +219,7 @@ test('牌面按打出顺序判断能否开花，并代入中毒与开花次数',
   eq(parts('earlybloom').find(p => p.s).met, true, '1 + 2 盏够开花');
   s.c.buds = 0; eq(parts('earlybloom').find(p => p.s).met, false);
   eq(parts('glassroots').find(p => p.v === 12).live, 19); eq(parts('petalrise').find(p => p.v === 5).live, 8);
-  eq(parts('moonshears').find(p => p.s).met, false); s.c.buds = 2; eq(parts('moonshears').find(p => p.v === 6).live, 15);
+  eq(parts('moonshears').find(p => p.s).met, false); s.c.buds = 2; eq(parts('moonshears').find(p => p.v === 6).live, 17);
   eq(parts('amberfruit').find(p => p.s).met, true);
 });
 
@@ -286,6 +288,6 @@ test('同一手牌的取舍：果剪花掉芽灯就没有回合末开花', () =>
   const s = ling({ hand: ['moonshears', 'reedcape'], energy: 1, buds: 3 });
   const cut = previewAction(s.run, { type: 'play', uid: s.find('moonshears').uid, target: s.foe.uid });
   const guard = previewAction(s.run, { type: 'play', uid: s.find('reedcape').uid });
-  eq(cut.foes[0].lost, 18); eq(cut.after.loss, 6); eq(guard.after.loss, 0); eq(guard.foes[0].lost, 0);
+  eq(cut.foes[0].lost, 21); eq(cut.after.loss, 6); eq(guard.after.loss, 0); eq(guard.foes[0].lost, 0);
   eq(playBlocked(s.run, s.find('moonshears')), null);
 });

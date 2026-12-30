@@ -1,3 +1,5 @@
+// 整局流程。交易与事件的算术用固定的角色生命（76 与 70）核对，现行生命见 balance.test.mjs。
+import './patches/foes6.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, charterOpen, drawCardOffer, newRun, optionBlocked, pickReason, removePrice, sleepAmount } from '../src/core/run.js';

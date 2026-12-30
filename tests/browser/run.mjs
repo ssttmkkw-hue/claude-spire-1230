@@ -8,6 +8,7 @@ import { act, newRun } from '../../src/core/run.js';
 import { templateMap } from '../../src/core/map.js';
 import { CARDS } from '../../src/data/cards.js';
 import { EVENTS, EVENT_LIST } from '../../src/data/events.js';
+import { ENEMIES } from '../../src/data/enemies.js';
 import { RELIC_LIST } from '../../src/data/relics.js';
 import { POTIONS } from '../../src/data/potions.js';
 import { needsTarget } from '../../src/core/combat.js';
@@ -332,7 +333,7 @@ try {
     run = act(run, { type: 'charter', kind: 'gold' }).run;
     run = act(run, { type: 'travel', node: '1-1-m' }).run;
     const c = run.combat;
-    c.enemies.push({ ...structuredClone(c.enemies[0]), uid: run.nextUid++, id: 'tideidol', hp: 68, maxHp: 68, move: 2, str: 2, vuln: 2, weak: 1, block: 12, poison: 5 });
+    c.enemies.push({ ...structuredClone(c.enemies[0]), uid: run.nextUid++, id: 'tideidol', hp: ENEMIES.tideidol.hp, maxHp: ENEMIES.tideidol.hp, move: 2, str: 2, vuln: 2, weak: 1, block: 12, poison: 5 });
     while (c.hand.length < 10) c.hand.push({ uid: run.nextUid++, id: ['sevenwindow', 'sixshears', 'longday', 'kitedock', 'bluesail'][c.hand.length % 5], up: c.hand.length % 2 === 0, src: null });
     Object.assign(c.player, { str: 3, dex: 2, weak: 2, vuln: 1, poison: 3, block: 14 });
     Object.assign(c, { energy: 4, color: 5 });

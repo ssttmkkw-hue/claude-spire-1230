@@ -102,7 +102,7 @@ export function relicImpact(run, id) {
   switch (id) {
     case 'tidemast': return `第 1 回合抽牌 ${quota(1)} 张。牌组里有 ${count((d, c) => val(d.cost, c.up) >= 2)} 张 2 费以上的牌用得上多出的能量。`;
     case 'moongovernor': return `牌组里有 ${count((d, c) => !val(d.cost, c.up))} 张 0 费牌，连打时更容易碰到上限。`;
-    case 'fireflycoach': return `奇数回合抽牌 ${quota(1)} 张，偶数回合 ${quota(2)} 张。`;
+    case 'fireflycoach': return `奇数回合抽牌 ${quota(1)} 张，偶数回合不变。`;
     case 'dawnport': return `牌组里有 ${count(d => d.type === 'attack')} 张攻击牌受益于力量。安睡基础回复 ${sleepBase(run)} → ${sleepBase(after)}。`;
     default: return '';
   }

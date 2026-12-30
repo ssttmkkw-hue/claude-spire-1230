@@ -1,3 +1,5 @@
+// 规则测试用第 6 轮的敌人数值与角色生命当固定靶子，牌、遗物和药水用现行的。现行敌人数值见 balance.test.mjs。
+import './patches/foes6.mjs';
 import { newRun } from '../src/core/run.js';
 import { Battle } from '../src/core/combat.js';
 

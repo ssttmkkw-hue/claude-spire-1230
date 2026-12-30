@@ -25,7 +25,7 @@ add('lan', 'goldwhistle', '流金哨', 1, 'attack', 'common', [
   { op: 'hit', n: [6, 9] }, { op: 'spend', n: 1, then: [{ op: 'draw', n: 1 }] }]);
 add('lan', 'twinkites', '并翼纸燕', 1, 'attack', 'common', [{ op: 'hit', n: [6, 9], all: true }]);
 add('lan', 'dawnmist', '吹开晨雾', 1, 'skill', 'common', [{ op: 'draw', n: 2 }, { op: 'color', n: [1, 3] }]);
-add('lan', 'skyport', '空港借力', 0, 'skill', 'common', [{ op: 'color', n: [2, 4] }], { exhaust: true });
+add('lan', 'skyport', '空港借力', 0, 'skill', 'common', [{ op: 'color', n: [3, 5] }], { exhaust: true });
 add('lan', 'sunsetnet', '兜住落日', 2, 'skill', 'common', [
   { op: 'block', n: [14, 18] }, { op: 'if', cond: 'letter', then: [{ op: 'dex', n: 1 }] }]);
 add('lan', 'cloudruler', '扫云尺', 1, 'attack', 'common', [
@@ -52,7 +52,7 @@ add('lan', 'duskgather', '落霞收束', 2, 'attack', 'fine', [{ op: 'spendHit',
 add('lan', 'lampship', '灯船掩护', 1, 'skill', 'fine', [{ op: 'block', n: [7, 10], perSpent: 2 }]);
 add('lan', 'wavecrest', '破浪花押', 2, 'attack', 'fine', [{ op: 'hit', n: [11, 15], all: true }, { op: 'weak', n: 1, all: true }]);
 add('lan', 'windsleeve', '留风袖', 0, 'skill', 'fine', [
-  { op: 'spend', n: 2, then: [{ op: 'energy', n: 1 }, { op: 'draw', n: [1, 2] }] }], { exhaust: true });
+  { op: 'spend', n: 2, then: [{ op: 'energy', n: 1 }, { op: 'draw', n: [2, 3] }] }], { exhaust: true });
 add('lan', 'prismpedal', '折光踏板', 1, 'attack', 'fine', [
   { op: 'hit', n: [9, 13] }, { op: 'if', cond: 'color4', once: true, then: [{ op: 'str', n: 1 }] }]);
 add('lan', 'cloudtailor', '剪云学徒', 1, 'power', 'fine', [], {
@@ -122,14 +122,14 @@ add('ling', 'drizzle', '微雨课', 1, 'power', 'fine', [], {
     x.trigger(self); x.gainBud(1); if (v.b) x.block(v.b);
   } },
 });
-add('ling', 'moonshears', '月白果剪', 1, 'attack', 'fine', [{ op: 'budHit', n: 6, upTo: 3, per: [4, 5] }]);
+add('ling', 'moonshears', '月白果剪', 1, 'attack', 'fine', [{ op: 'budHit', n: 6, upTo: 3, per: [5, 6] }]);
 add('ling', 'mossguest', '苔坪来客', 1, 'skill', 'fine', [
   { op: 'block', n: [8, 12] }, { op: 'if', cond: 'received', then: [{ op: 'draw', n: 2 }] }]);
 add('ling', 'airing', '温棚换气', 1, 'skill', 'fine', [{ op: 'draw', n: 3 }, { op: 'discard' }, { op: 'bud', n: [0, 2] }]);
 add('ling', 'hushspores', '轻眠孢雾', 2, 'skill', 'fine', [{ op: 'poison', n: [4, 6], all: true }, { op: 'weak', n: 1, all: true }]);
 add('ling', 'streamsow', '沿溪播种', 2, 'attack', 'fine', [{ op: 'hit', n: [6, 8], times: 2, after: [{ op: 'poison', n: 2 }] }]);
 add('ling', 'mistsprout', '雾中催芽', 0, 'skill', 'fine', [
-  { op: 'spend', res: 'buds', n: 2, then: [{ op: 'energy', n: 1 }, { op: 'draw', n: [1, 2] }] }], { exhaust: true });
+  { op: 'spend', res: 'buds', n: 2, then: [{ op: 'energy', n: 1 }, { op: 'draw', n: [2, 3] }] }], { exhaust: true });
 /* 禾铃 · 稀有 */
 add('ling', 'summerhall', '盛夏长廊', 2, 'power', 'rare', [], {
   vals: { n: [3, 5] },
@@ -153,8 +153,8 @@ add('shared', 'cornerstone', '海图压角石', 1, 'attack', 'common', [
   { op: 'hit', n: [8, 11] }, { op: 'if', cond: 'mailed', then: [{ op: 'block', n: 4 }] }]);
 add('shared', 'sandfold', '白沙折页', 1, 'skill', 'common', [
   { op: 'block', n: [7, 10] }, { op: 'if', cond: 'letter', then: [{ op: 'draw', n: 2 }] }]);
-add('shared', 'bellpaddle', '追铃短桨', 0, 'attack', 'common', [{ op: 'hit', n: [4, 8] }], { exhaust: true });
-add('shared', 'bridgenote', '云桥期票', [1, 0], 'skill', 'fine', [{ op: 'nextEnergy', n: 1 }, { op: 'draw', n: 1 }], { exhaust: true });
+add('shared', 'bellpaddle', '追铃短桨', 0, 'attack', 'common', [{ op: 'hit', n: [7, 11] }], { exhaust: true });
+add('shared', 'bridgenote', '云桥期票', [1, 0], 'skill', 'fine', [{ op: 'nextEnergy', n: 2 }, { op: 'draw', n: 1 }], { exhaust: true });
 add('shared', 'calmsail', '安帆手势', 1, 'skill', 'fine', [{ op: 'weak', n: 1, all: true }, { op: 'block', n: [4, 8] }]);
 add('shared', 'twoshores', '两岸邮差', 1, 'power', 'fine', [], {
   vals: { n: [4, 6] },
@@ -194,13 +194,13 @@ export const BLOOM = { cost: 3, block: 6, poison: 2 };
 /** res.key 对应战斗状态里的字段。两名角色的资源各自独立，没有的那一项上限为 0。 */
 export const CHARACTERS = {
   lan: {
-    id: 'lan', name: '岚沐', title: '绘风师', hp: 76, relic: 'weathervane', colorCap: 8, budCap: 0,
+    id: 'lan', name: '岚沐', title: '绘风师', hp: 80, relic: 'weathervane', colorCap: 8, budCap: 0,
     res: { key: 'color', name: '风彩', cap: 8, text: '上限 8，跨回合保留。攒起来一次花掉换爆发，或零散花费换格挡和抽牌。' },
     deck: ['shuttle', 'shuttle', 'shuttle', 'shuttle', 'sailknot', 'sailknot', 'sailknot', 'sailknot', 'masttip', 'foldreply'],
     intro: '在帆边长大的绘风师。袖口收着六种风的颜色，攒够了就一次剪开。',
   },
   ling: {
-    id: 'ling', name: '禾铃', title: '育梦师', hp: 70, relic: 'earpot', colorCap: 0, budCap: 6,
+    id: 'ling', name: '禾铃', title: '育梦师', hp: 64, relic: 'earpot', colorCap: 0, budCap: 6,
     res: { key: 'buds', name: '芽灯', cap: 6, text: '上限 6，跨回合保留。回合结束时满 3 盏会自动开花：花 3 芽灯，得 6 格挡，并给中毒最多的敌人 2 层中毒。' },
     deck: ['dewsling', 'dewsling', 'dewsling', 'dewsling', 'reedcape', 'reedcape', 'reedcape', 'reedcape', 'springvial', 'naphouse'],
     intro: '背着一匣梦的种子，帽檐下挂六盏芽灯。从不急着动手，等花开了，麻烦自己会睡着。',

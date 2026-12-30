@@ -11,9 +11,9 @@ import { buildMap, nodeById, reachable, routesFrom } from './map.js';
 import { between, choose, createStreams, roll, sample, shuffle, weighted } from './rng.js';
 
 /** 存档结构的版本，字段变了才加，旧档逐级迁移。 */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /** 规则的版本，同一串动作会走出不同结果时才加。重放记录按它判断能不能比对。 */
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 export const CARD_PRICE = { common: 42, fine: 68, rare: 105 };
 export const RELIC_PRICE = { common: 118, rare: 162 };
 export const POTION_PRICE = 38;

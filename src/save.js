@@ -3,6 +3,8 @@
 // 读取：先读指针所指的一槽，读不出来再试同一航程的另一槽。已结算、被覆盖、被清除的航程不参与恢复。
 // 多标签页：写入前核对指针是否仍是本页最后见到的那一枚，不是就拒写；另由 Helm 保证同一时刻只有一页掌舵。
 import { EVENT_LIST } from './data/events.js';
+import { ENEMIES } from './data/enemies.js';
+import { foeHp } from './data/diffs.js';
 import { act, RULES_VERSION, SAVE_VERSION } from './core/run.js';
 import { validateRun } from './validate.js';
 
@@ -58,6 +60,14 @@ const UPGRADES = {
   4(next) {
     next.diff = 'fair';
     for (const e of next.combat?.enemies || []) e.diff = 'fair';
+  },
+  /** 第 5 版以前敌人生命较低。打到一半的战斗按剩余比例换算，伤势不变。 */
+  5(next) {
+    for (const e of next.combat?.enemies || []) {
+      const full = foeHp(ENEMIES[e.id].hp, e.diff);
+      e.hp = Math.ceil((e.hp * full) / e.maxHp);
+      e.maxHp = full;
+    }
   },
 };
 
