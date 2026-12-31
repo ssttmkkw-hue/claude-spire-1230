@@ -402,6 +402,8 @@ try {
           const text = el.querySelector('.ctext'), r = document.createRange(); r.selectNodeContents(text);
           const floor = el.getBoundingClientRect().bottom - 6, over = r.getBoundingClientRect().bottom - floor, title = el.querySelector('.cname');
           if (over > 2) bad.push(kind + ' ' + title.textContent + ' 超出 ' + over.toFixed(1));
+          // 攻击牌两侧的骑缝口不能咬到字。
+          if (el.matches('.t-attack')) { const p = el.querySelector('.paper').getBoundingClientRect(), y = p.top + p.height * parseFloat(getComputedStyle(el).getPropertyValue('--nick')) / 100; if ([...r.getClientRects()].some(q => q.top + 2 < y + 3 && q.bottom - 2 > y - 3 && (q.left < p.left + 4 || q.right > p.right - 4))) bad.push(kind + ' 骑缝口压字 ' + title.textContent); }
           const word = document.createRange(); word.selectNode(title.firstChild); if (word.getBoundingClientRect().right > el.getBoundingClientRect().right - 4) bad.push(kind + ' 牌名过长 ' + title.textContent);
         }
         box.remove();
