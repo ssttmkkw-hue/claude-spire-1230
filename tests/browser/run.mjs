@@ -442,7 +442,7 @@ try {
 } catch (e) {
   console.log(report.map(r => `通过｜${r}`).join('\n'));
   console.error('失败｜', e.message, page.errors);
-  await writeFile(`${shots || '/tmp'}/fail.png`, await page.shot());
+  await page.shot().then(b => writeFile(`${shots || '/tmp'}/fail.png`, b), () => console.error('失败时的截图也没有取到'));
   process.exitCode = 1;
 } finally {
   await page.close();

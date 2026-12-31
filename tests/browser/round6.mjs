@@ -233,6 +233,6 @@ try {
 } catch (e) {
   console.log(report.map(r => `通过｜${r}`).join('\n'));
   console.error('失败｜', e.stack.split('\n').filter(l => !l.includes('node:')).slice(0, 14).join('\n'), page.errors);
-  await writeFile(`${shots || '/tmp'}/fail6.png`, await page.shot());
+  await page.shot().then(b => writeFile(`${shots || '/tmp'}/fail6.png`, b), () => console.error('失败时的截图也没有取到'));
   process.exitCode = 1;
 } finally { await page.close(); site.close(); }

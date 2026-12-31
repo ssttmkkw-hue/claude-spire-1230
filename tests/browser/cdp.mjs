@@ -54,9 +54,15 @@ async function start() {
   };
   // 虚拟机被快照暂停后，Chrome 偶尔整个卡住、不再答复。给每条命令一个期限，宁可报错重来，也不无限等下去。
   // 按秒计数而不是设一个长定时，这样暂停期间跳走的墙钟不会被算成超时。
+  /** 命令超时后再问一次页面脚本，分清是游戏死循环还是浏览器自己卡住。 */
+  const probe = sessionId => new Promise(ok => {
+    const id = ++n, late = setTimeout(() => { waiting.delete(id); ok(false); }, 5000), done = v => { clearTimeout(late); ok(v); };
+    waiting.set(id, { ok: () => done(true), no: () => done(false) });
+    sock.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: '1' }, sessionId }));
+  });
   const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
     const id = ++n; let left = 60;
-    const late = setInterval(() => { if (--left) return; clearInterval(late); waiting.delete(id); no(new Error(`浏览器没有答复：${method}`)); }, 1000);
+    const late = setInterval(() => { if (--left) return; clearInterval(late); waiting.delete(id); probe(sessionId).then(live => no(new Error(`浏览器没有答复：${method}（${live ? '页面脚本仍能运行，是浏览器的输入或绘制卡住' : '页面脚本也没有答复'}）`))); }, 1000);
     waiting.set(id, { ok: v => { clearInterval(late); ok(v); }, no: e => { clearInterval(late); no(e); } });
     sock.send(JSON.stringify({ id, method, params, sessionId }));
   });
