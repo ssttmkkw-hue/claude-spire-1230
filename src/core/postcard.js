@@ -3,6 +3,12 @@ import { CARDS } from '../data/cards.js';
 import { ENEMIES } from '../data/enemies.js';
 import { ACTS, CHARTERS } from '../data/acts.js';
 
+/** 归航时各自的一句话。 */
+const HOME = {
+  lan: '我把剩下的一截风彩系在桅尖上。以后谁家的信想寄给明天，抬头就能找到船。',
+  ling: '背匣空了一半，种子都留在了路上。等明年这时候，沿途该开花了。',
+};
+
 export const foesOf = p => p.foes.map(id => ENEMIES[id].name).join('和');
 const total = o => Object.values(o).reduce((a, b) => a + b, 0);
 /** 寄出后没有收回的信。战斗在寄信当回合结束时，信会随这场战斗一起散去。 */
@@ -36,10 +42,10 @@ function finale(run) {
   const { stats: s, path } = run, last = path.at(-1);
   if (run.result === 'win') {
     const got = last?.receives || 0;
-    return [`最后一场打了 ${last.turns} 个回合，${got ? `有 ${got} 封信在半道上接住了我` : '一封信也没用上，全凭手里的牌'}。`, '悬日织梦机松开最后一根线，三座风站都转起来了。屋顶上全是灯。天亮以后，记得开窗。'];
+    return [`最后一场打了 ${last.turns} 个回合，${got ? `有 ${got} 封信在半道上接住了我` : '一封信也没用上，全凭手里的牌'}。`, '悬日织梦机松开最后一根线，三座风站都转起来了。屋顶上全是灯。', `${HOME[run.char]}天亮以后，记得开窗。`];
   }
   if (s.abandoned) return ['我在半路调了头。信还在船上，换个日子再送。'];
-  return s.lastHit ? [`第 ${s.lastHit.turn} 回合，${s.lastHit.source}拦住了我。没送出去的信都还干着，请等下一班船。`] : [];
+  return s.lastHit ? [`第 ${s.lastHit.turn} 回合，${s.lastHit.source}拦住了我。没送出去的信都还干着，请等下一班船。`, ACTS[run.act - 1].cared] : [];
 }
 
 export function postcard(run) {

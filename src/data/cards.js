@@ -86,7 +86,7 @@ add('lan', 'thousandsails', '万帆归湾', [3, 2], 'attack', 'rare', [{ op: 'hi
 add('lan', 'dawnlower', '曙色降帆', 2, 'skill', 'rare', [{ op: 'block', n: [18, 24] }, { op: 'dex', n: 2 }], { exhaust: true });
 /* 禾铃 · 基础 */
 add('ling', 'dewsling', '露珠弹弓', 1, 'attack', 'basic', [{ op: 'hit', n: [6, 9] }]);
-add('ling', 'reedcape', '苇肩披', 1, 'skill', 'basic', [{ op: 'block', n: [6, 9] }]);
+add('ling', 'reedcape', '苇肩披', 1, 'skill', 'basic', [{ op: 'block', n: [5, 9] }]);
 add('ling', 'springvial', '瓶中春汛', 1, 'attack', 'basic', [{ op: 'hit', n: 4 }, { op: 'poison', n: [3, 5] }]);
 add('ling', 'naphouse', '浅眠花房', 1, 'skill', 'basic', [{ op: 'block', n: [5, 8] }, { op: 'bud', n: [2, 3] }]);
 /* 禾铃 · 普通 */

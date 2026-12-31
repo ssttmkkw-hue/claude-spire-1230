@@ -24,7 +24,7 @@ const DISK = `(() => { const KEYS = ['fengji.helm', 'fengji.slot.a', 'fengji.slo
   window.__put = run => { for (const k of KEYS) ls().removeItem(k); ls().setItem('fengji.slot.a', JSON.stringify({ v: run.v, runId: run.runId, seq: 1, rev: run.rev, done: !!run.result, meta: {}, run })); ls().setItem('fengji.helm', JSON.stringify({ slot: 'a', runId: run.runId, seq: 1, done: !!run.result, by: 'test' })); };
   window.__disk = () => JSON.stringify(KEYS.map(k => ls().getItem(k))); })();`;
 
-/** 机器繁忙、线程配额用尽时 Chrome 会启动失败，隔一会儿再试。 */
+/** 浏览器启动时就断开外网，只留本机地址：全部回归都在离线条件下进行。机器繁忙、线程配额用尽时 Chrome 会启动失败，隔一会儿再试。 */
 export async function launch(tries = 5) {
   for (;;) {
     try { return await start(); } catch (e) {
@@ -36,7 +36,7 @@ export async function launch(tries = 5) {
 
 async function start() {
   const dir = await mkdtemp(join(tmpdir(), 'fengji-'));
-  const proc = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0', '--no-first-run', '--disable-background-networking', '--force-device-scale-factor=1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const proc = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-port=0', '--no-first-run', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--force-device-scale-factor=1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   process.on('exit', () => proc.kill());
   const ws = await new Promise((ok, no) => {
     let text = '';
@@ -77,6 +77,7 @@ async function start() {
       if (m.method === 'Runtime.exceptionThrown') page.errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
       if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') page.errors.push(m.params.args.map(a => a.value).join(' '));
       if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') page.errors.push(m.params.entry.text);
+      if (m.method === 'Tracing.tracingComplete') page.onTrace?.(m.params);
       if (m.method === 'Network.requestWillBeSent') page.requests.push(m.params.request.url);
     });
     for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cmd(`${d}.enable`);

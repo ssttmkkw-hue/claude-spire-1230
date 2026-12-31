@@ -56,7 +56,7 @@ const FIGHT = {
 };
 const PAGES = {
   skip: run => (run.phase === 'reward' && run.reward.cards ? { at: '[data-do="skipCard"]', text: '牌可以一张也不拿。牌组越薄，好牌来得越勤；拿之前先看看和手上的牌合不合。' } : null),
-  route: run => (run.phase === 'map' && run.stats.wins ? { at: null, text: '点一个落脚点，先看后面几层再出发。精英更硬，但会留下遗物；商店能付钱删掉弱牌；休息能回血，也能升级一张牌。' } : null),
+  route: run => (run.phase === 'map' && run.stats.wins ? { at: null, text: '点一个落脚点，先看后面几层再出发。精英更硬，但会留下遗物；商店能付钱删掉弱牌；休息能回复生命，也能升级一张牌。' } : null),
 };
 export const TIP_IDS = [...Object.keys(FIGHT), ...Object.keys(PAGES)];
 

@@ -85,12 +85,12 @@ export function map(run, app) {
   const id = app.pickedNode, node = id && nodeById(run.map, id), can = id && reachable(run).includes(id), a = ACTS[run.act - 1];
   const ch = run.charter, open = charterOpen(run), pending = ch?.state === 'open' && open && !charterMet(ch);
   const info = node
-    ? `<h2>${nodeIcon(node.type)}第 ${node.floor} 层 · ${NODE[node.type].name}</h2><p>${NODE[node.type].hint}</p>
+    ? `<h1>${nodeIcon(node.type)}第 ${node.floor} 层 · ${NODE[node.type].name}</h1><p>${NODE[node.type].hint}</p>
       <p class="after">${node.next.length ? `之后可到：${node.next.map(n => NODE[nodeById(run.map, n).type].name).join('、')}` : '这是本幕的终点'}</p>
       ${can && prospect(run, node) ? `<ul class="prospect" aria-label="之后到第 9 层还会遇到">${prospect(run, node)}</ul>` : ''}
       ${can && pending ? `<p class="outlook ${charterOpen(run, [id]) ? 'yes' : 'no'}">${charterOpen(run, [id]) ? `走这里，${CHARTERS[ch.kind].name}委托仍能完成` : `走这里就赶不上${CHARTERS[ch.kind].name}委托了`}</p>` : ''}
       ${can ? btn('驶向这里', 'travel', { cls: 'gold big' }) : `<p class="dimtext">${run.path.some(p => p.id === id) ? '已经走过。' : '从现在的位置还到不了。'}</p>`}`
-    : `<h2>${a.name}</h2><p>${a.line}</p><p class="after">选一个亮起的落脚点，看清后续再出发。启航后不能回头。</p>`;
+    : `<h1>${a.name}</h1><p>${a.line}</p><p class="after">选一个亮起的落脚点，看清后续再出发。启航后不能回头。</p>`;
   const lesson = app.prefs.helped ? null : nextTip(run, app.prefs.seen);
   return frame(run, 'mapscreen', `<div class="maplayout"><div class="scroller" tabindex="-1">${mapPanel(run, id)}</div><aside class="panel mapinfo" aria-live="polite">${lesson && !node ? coachHtml(lesson) : ''}${info}${charterTag(run, open)}</aside></div>`, { map: false });
 }
@@ -98,7 +98,7 @@ export function map(run, app) {
 /** 每幕开始先看海图，再从两封委托里选一封。 */
 export function charter(run) {
   const a = ACTS[run.act - 1], elites = run.map.nodes.filter(n => n.type === 'elite').length;
-  return frame(run, 'mapscreen choosing', `<div class="maplayout"><div class="scroller" tabindex="-1">${mapPanel(run, null, true)}</div><aside class="panel mapinfo letters"><h2>${a.name}的两封委托</h2><p>${a.line}先看看海图，再选一封带上。没完成也不会受罚。</p>
+  return frame(run, 'mapscreen choosing', `<div class="maplayout"><div class="scroller" tabindex="-1">${mapPanel(run, null, true)}</div><aside class="panel mapinfo letters"><h1>${a.name}的两封委托</h1><p>${a.line}先看看海图，再选一封带上。没完成也不会受罚。</p>
     ${Object.values(CHARTERS).map(c => `<button class="letter ${c.id}" data-do="charter" data-kind="${c.id}"><b>${c.name}<small>${c.from}</small></b><q>${c.text}</q><span>${c.goal}${c.id === 'gold' ? `本幕有 ${elites} 处精英。` : ''}</span><em>${c.reward}</em></button>`).join('')}</aside></div>`, { map: false });
 }
 
@@ -113,9 +113,14 @@ export function delivery(run) {
     <footer>${ready ? btn(`选一张牌升级（可选 ${charterTargets(run).length} 张）`, 'deliver', { cls: 'gold big' }) : btn('去吊床那边', 'leaveDelivery', { cls: 'gold big' })}</footer></div>`);
 }
 
+/** 一场战斗的简报。旧存档没有记失血，就不写。 */
+const tally = p => [`${p.turns} 回合`, p.taken === undefined ? '' : p.taken ? `失去 ${p.taken} 生命` : '没有失血', p.healed + p.mended > 0 ? `回复 ${p.healed + p.mended}` : '', p.receives ? `收信 ${p.receives} 封` : '没有收信'].filter(Boolean).join('，');
+
 export function reward(run, app) {
   const r = run.reward, lesson = !app || app.prefs.helped ? null : nextTip(run, app.prefs.seen);
   const rows = [`<div class="gain">${icon('gold')}<b>得到 ${r.gold} 金</b>${r.relicGold ? `<small>遗物已集齐，其中 ${r.relicGold} 金为补偿</small>` : ''}</div>`];
+  const f = run.path.at(-1);
+  if (f?.turns) rows.push(`<p class="brief">${foesOf(f)}｜${tally(f)}</p>`);
   // 首领奖励分两步：先定稀有牌，再看航标对新牌组的影响。
   const boss = r.kind === 'boss', cards = [], relics = [];
   if (boss) rows.push(`<ol class="steps"><li class="${r.cards ? 'now' : 'done'}">第一步　稀有牌</li><li class="${r.cards ? '' : r.relics.length ? 'now' : 'done'}">第二步　航标遗物</li></ol>`);
@@ -173,13 +178,14 @@ export function event(run) {
 }
 
 export function interlude(run) {
-  const a = ACTS[run.act - 1], old = ACTS[run.interlude.from - 1];
-  return `<main class="screen interlude"><div class="backdrop">${harbor(run.interlude.from)}</div><div class="panel letterpaper"><p class="no">${old.name} → ${a.name}</p><h1>${old.station}亮了</h1><p>${old.name}的屋顶一盏接一盏地亮起来。有人站在窗边，朝你的船挥了很久的手。</p>${run.interlude.healed ? `<p>你在灯光里歇了一会儿，回复 <b>${run.interlude.healed}</b> 生命，现在 ${run.hp}/${run.maxHp}。</p>` : ''}<p>前面是${a.name}。${a.line}</p>${btn(`驶入${a.name}`, 'sail', { cls: 'gold big' })}</div></main>`;
+  const a = ACTS[run.act - 1], old = ACTS[run.interlude.from - 1], met = run.stats.memories.filter(m => m.act === old.n).at(-1), sent = run.stats.charters.find(c => c.act === old.n);
+  return `<main class="screen interlude"><div class="backdrop">${harbor(run.interlude.from)}</div><div class="panel letterpaper"><p class="no">${old.name} → ${a.name}</p><h1>${old.station}亮了</h1><p>${old.lit}</p>${met || sent ? `<p>${met ? `你${esc(met.text)}，这件事比船先到了这里。` : ''}${sent ? (sent.ok ? '托你送信的人站在窗边，挥了很久的手。' : '那封没赶上的委托，他们笑着说不要紧。') : ''}</p>` : ''}${run.interlude.healed ? `<p>你在灯光里歇了一会儿，回复 <b>${run.interlude.healed}</b> 生命，现在 ${run.hp}/${run.maxHp}。</p>` : ''}<p>前面是${a.name}。${a.line}</p>${btn(`驶入${a.name}`, 'sail', { cls: 'gold big' })}</div></main>`;
 }
 
 export function over(run, meta) {
   const win = run.result === 'win', s = run.stats, last = run.path.at(-1), hit = s.lastHit;
   const mins = Math.max(1, Math.round((meta.ms || 0) / 60000));
+  const fights = run.path.filter(p => p.turns);
   const damage = Object.entries(s.damage).sort((a, b) => b[1] - a[1]);
   const path = [1, 2, 3].map(n => [n, run.path.filter(p => p.act === n)]).filter(([, l]) => l.length);
   return `<main class="screen over ${win ? 'win' : 'lose'}"><div class="backdrop">${harbor(win ? 3 : run.act - 1)}</div><div class="body">${win ? '<p class="cheer">归航<small>风站一座接一座亮了起来</small></p>' : ''}
@@ -191,6 +197,7 @@ export function over(run, meta) {
       ${run.lastLog.length ? btn('最后一场战斗记录', 'log', { cls: 'quiet' }) : ''}
       <h2>失血来源</h2>${damage.length ? `<ul class="tags">${damage.map(([k, v]) => `<li>${esc(k)} <b>${v}</b></li>`).join('')}</ul>` : '<p>一滴血也没有流。</p>'}
       <h2>走过的路</h2>${path.map(([n, l]) => `<p class="trail"><b>${ACTS[n - 1].name}</b>${l.map(p => `<span title="${NODE[p.type].name}${p.foes ? `：${foesOf(p)}` : ''}">${nodeIcon(p.type)}<small>${NODE[p.type].name}</small></span>`).join('')}</p>`).join('')}
+      ${fights.length ? `<details class="fights"><summary>逐场战报（${fights.length} 场）</summary><ol>${fights.map(p => `<li${p === last && !win ? ' class="fell"' : ''}><b>${ACTS[p.act - 1].name}第 ${p.floor} 层　${foesOf(p)}</b><span>${tally(p)}</span></li>`).join('')}</ol></details>` : ''}
       <h2>遗物</h2><ul class="tags">${run.relics.map(r => `<li>${RELICS[r.id].name}</li>`).join('')}</ul>
       <h2>牌组 ${run.deck.length} 张</h2><div class="cards mini">${sortDeck(run.deck).map(c => cardHtml(c)).join('')}</div>
     </section></div></main>`;

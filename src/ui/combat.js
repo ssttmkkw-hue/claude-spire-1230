@@ -1,6 +1,7 @@
 // 战斗界面。规则结果先提交，动画只回放事件，随时可以跳到最终状态。
 import { BLOOM, CARDS, CHARACTERS } from '../data/cards.js';
 import { ENEMIES, phaseLine } from '../data/enemies.js';
+import { ACTS } from '../data/acts.js';
 import { POTIONS } from '../data/potions.js';
 import { RELICS } from '../data/relics.js';
 import { cardCost, chargedHit, drawQuota, endPlan, forecast, mailBlocked, mailPlan, needsTarget, playBlocked, playLimit, previewAction, shownMoves, ENEMY_GUST_ROUND, PLAYER_GUST_TURN } from '../core/combat.js';
@@ -83,6 +84,7 @@ export class CombatView {
     this.sel = null; this.aimed = null; this.last = '';
     this.app.paint(`<main class="screen combat act${run.act}">
       <div class="backdrop" data-scene="act${run.act}">${SCENES[run.act]}</div>
+      <h1 class="sr">${ACTS[run.act - 1].name}，${{ normal: '普通战', elite: '精英战', boss: '首领战' }[run.combat.kind]}</h1>
       <div class="topwrap"></div>
       <section class="stage" aria-label="甲板">${DECKS[run.act]}
         <div class="actor hero" data-who="p" data-do="status"><div class="fig">${ACTORS[run.char]}</div><button class="under" data-do="status">${BARS}</button></div>

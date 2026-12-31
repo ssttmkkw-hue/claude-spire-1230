@@ -5,7 +5,7 @@ import { $, $$ } from './view.js';
 export const HOLD = 350, SLIP = 10, DRAG = 8;
 /** 重画前后是不是同一个按钮：全部 data- 属性都相同。 */
 const sameKey = (a, b) => JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
-const FOCUSABLE = 'button:not(:disabled), input, [tabindex="0"]';
+const FOCUSABLE = 'button:not(:disabled), input, summary, [tabindex="0"]';
 const seen = el => el.offsetWidth > 0 && getComputedStyle(el).visibility !== 'hidden';
 
 export class Input {

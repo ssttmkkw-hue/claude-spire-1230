@@ -1,5 +1,6 @@
 // 选项的 blocked 返回不可选原因。随机结果在进入节点时写入 event.roll，之后不再变化。
 // apply 的 a.cards 已由规则层按 pick 与 count 核验过张数、归属和用途。
+// bye 是挥手告别时的一句话。
 // pick 为选牌方式，count 给出最少与最多张数（默认 1 张），note 写在选牌页上。
 const noneFor = (run, h, mode, text, n = 1) => (run.deck.filter(c => !h.pickReason(mode, c)).length >= n ? null : text);
 const short = (run, n) => (run.gold < n ? `还差 ${n - run.gold} 金` : null);
@@ -7,7 +8,7 @@ const frail = (run, n) => (run.hp <= n ? `生命须高于 ${n}` : null);
 
 export const EVENTS = {
   whalecart: {
-    id: 'whalecart', act: 1, name: '搁浅的云鲸车',
+    id: 'whalecart', act: 1, name: '搁浅的云鲸车', bye: '云鲸喷了一小片雾，算是跟你道别。',
     lines: [
       '一头拉车的云鲸搁在退潮的云滩上，车厢歪着，尾巴一下一下拍起细雪似的水汽。',
       '车夫满头是汗：“推一把就能走，就是鳍有点利。你要是赶时间，买张票坐上来也行。”',
@@ -28,7 +29,7 @@ export const EVENTS = {
     ],
   },
   whitebox: {
-    id: 'whitebox', act: 1, name: '白塔的空信箱',
+    id: 'whitebox', act: 1, name: '白塔的空信箱', bye: '信箱打了个哈欠，朝霞又落回塔顶。',
     lines: [
       '塔顶的信箱正吞吐一小片朝霞，铁皮盖一开一合，像在打哈欠。',
       '看守人说：“它能替你留下一件太重的行李。也可以只留一句话，给下个爬上来的人。”',
@@ -48,7 +49,7 @@ export const EVENTS = {
     ],
   },
   twins: {
-    id: 'twins', act: 1, name: '卖风的双胞胎',
+    id: 'twins', act: 1, name: '卖风的双胞胎', bye: '两个孩子同时耸耸肩，把红绳重新系紧。',
     lines: [
       '两个一模一样的孩子坐在缆桩上，脚边的布袋鼓鼓囊囊，袋口各系一根红绳。',
       '左边的说：“你那招太旧了，跟我换一阵新的。”右边的摇头：“别听他的。我卖的风能装进瓶子里。”',
@@ -73,7 +74,7 @@ export const EVENTS = {
     ],
   },
   flowerclock: {
-    id: 'flowerclock', act: 2, name: '倒流的花钟',
+    id: 'flowerclock', act: 2, name: '倒流的花钟', bye: '花瓣绕开你的脚边，继续往回飞。',
     lines: [
       '花坛拼成的钟面正往回走，凋谢的花瓣一片片飞回枝头。',
       '园丁扶着草帽喊：“别站在刻度上！不过，要是你有想重来一次的事，倒可以伸手拨一拨。”',
@@ -95,7 +96,7 @@ export const EVENTS = {
     ],
   },
   rainbath: {
-    id: 'rainbath', act: 2, name: '在云上晒雨',
+    id: 'rainbath', act: 2, name: '在云上晒雨', bye: '老人冲你点点头，又晾起一匹雨。',
     lines: [
       '一位老人把昨夜的雨一匹一匹晾在云上，雨珠里还映着别人家的灯。',
       '“收雨要快，”老人递来一只长柄网，“手快的能捞到银亮的，手慢的会被冷雨浇个透。”',
@@ -115,7 +116,7 @@ export const EVENTS = {
     ],
   },
   lampbreeze: {
-    id: 'lampbreeze', act: 2, name: '借灯的微风',
+    id: 'lampbreeze', act: 2, name: '借灯的微风', bye: '微风替你把船灯吹亮了一点，才慢慢走开。',
     lines: [
       '一阵很小的风停在你的船灯旁边，把火苗吹得直眨眼。',
       '“我想借一点亮的东西，”它说，“瓶子里会晃的那种就很好。我拿捡来的旧物跟你换。”',
@@ -141,7 +142,7 @@ export const EVENTS = {
     ],
   },
   latestamp: {
-    id: 'latestamp', act: 3, name: '迟到一年的邮戳',
+    id: 'latestamp', act: 3, name: '迟到一年的邮戳', bye: '邮戳滚到云阶边上，继续等下一封信。',
     lines: [
       '一枚邮戳在云阶上滚来滚去，日期停在去年的今天。',
       '“对不起，我迟到了，”它小声说，“我还能盖一次。盖得重一点，就会印出两份。盖得轻一点，字会变成别的字。”',
@@ -162,7 +163,7 @@ export const EVENTS = {
     ],
   },
   returnticket: {
-    id: 'returnticket', act: 3, name: '未署名的返航票',
+    id: 'returnticket', act: 3, name: '未署名的返航票', bye: '返航票还留在台上。织机声在前面，你没有回头。',
     lines: [
       '售票窗里没有人，台上放着一张返航票，姓名那一栏空着。',
       '票背面写着：“行李可以寄存，不必都带到终点。”旁边的长椅晒得很暖，椅脚下有个投币口。',
@@ -184,7 +185,7 @@ export const EVENTS = {
     ],
   },
   observatory: {
-    id: 'observatory', act: 3, name: '昼星观测席',
+    id: 'observatory', act: 3, name: '昼星观测席', bye: '检票员把那张椅子又擦了一遍，留给下一位。',
     lines: [
       '环形的看台悬在半空，白天的星星排得整整齐齐。检票员把一张旧椅子擦了又擦。',
       '“前排能摘到东西，要收钱。后排不收钱，坐久了人会长高一点。”',

@@ -1,6 +1,6 @@
 # 整局记录
 
-当前目录的六份记录对应规则版本 6，`builds/` 里是四条构筑的顺风胜局。全部由 `tests/simulate.mjs --save` 生成。每份写明规则版本、角色、难度、代理、动作数、路线与敌人实例编号、终局牌组的实例编号、全部动作，以及每一步之后的状态摘要。
+当前目录的六份记录对应规则版本 7，`builds/` 里是四条构筑的顺风胜局。全部由 `tests/simulate.mjs --save` 生成。每份写明规则版本、角色、难度、代理、动作数、路线与敌人实例编号、终局牌组的实例编号、全部动作，以及每一步之后的状态摘要。
 
 ```sh
 node tests/simulate.mjs --replay tests/replays/lan-plan-1008-win.json
@@ -14,21 +14,23 @@ node tests/simulate.mjs --replay tests/replays/lan-plan-1008-win.json
 |`lan-step-1004-lose.json`|顺风|284|第 2 幕第 10 层战败|
 |`lan-step-gale-1007-lose.json`|凌风|402|第 2 幕第 10 层战败|
 |`lan-step-novice-1000-lose.json`|见习|370|第 3 幕第 6 层战败|
-|`ling-plan-1002-win.json`|顺风|567|三幕胜局，生命 15|
-|`ling-step-1001-lose.json`|顺风|349|第 2 幕第 10 层战败|
+|`ling-plan-1004-win.json`|顺风|459|三幕胜局，生命 46|
+|`ling-step-1002-lose.json`|顺风|301|第 2 幕第 7 层战败|
 
 |构筑胜局|步数|终局生命|构筑牌占非基础牌|
 |---|---:|---:|---:|
 |`builds/lan-burst-1000-win.json`，蓄色爆发|467|16|13/19|
 |`builds/lan-trickle-1019-win.json`，分次花费|548|78|10/18|
-|`builds/ling-venom-1026-win.json`，传毒|493|16|19/21|
-|`builds/ling-blossom-1009-win.json`，催花|504|47|14/19|
+|`builds/ling-venom-1026-win.json`，传毒|490|8|16/21|
+|`builds/ling-blossom-1009-win.json`，催花|496|23|13/19|
 
 构筑成员见 `tests/agent.mjs` 的 `BUILDS`。
 
 ## 历史记录
 
-`v3/`、`v4/`、`v5/` 是以前各轮的原始记录，只读不改，由 `tests/replay-old.test.mjs` 自动对照。
+`v3/`、`v4/`、`v5/`、`v6/` 是以前各轮的原始记录，只读不改，由 `tests/replay-old.test.mjs` 与 `tests/replay-v6.test.mjs` 自动对照。
+
+**第 6 版到第 7 版。** 结算规则没有变，只有苇肩披原版格挡从 6 改为 5。`tests/patches/round7.mjs` 保存旧数值，载入后第 6 版的 10 份记录仍逐步一致。岚沐的动作序列完全相同，禾铃的胜败样例重新选过。
 
 **第 5 版到第 6 版。** 结算规则没有变，变的是内容数值，清单见 [第 7 轮平衡记录](../../docs/平衡记录-第7轮.md)。`tests/patches/round6.mjs` 保存旧数值，载入后第 5 版记录仍逐步一致。游戏本身不载入它。
 

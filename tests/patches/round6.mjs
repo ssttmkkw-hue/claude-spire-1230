@@ -2,6 +2,7 @@
 //   node tests/simulate.mjs --patch tests/patches/round6.mjs …
 // 结算规则本身没有变，差别全在内容数值。
 import './foes6.mjs';
+import './round7.mjs';
 import { CARDS } from '../../src/data/cards.js';
 import { RELICS } from '../../src/data/relics.js';
 

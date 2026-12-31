@@ -243,7 +243,7 @@ let pages = [];
 function openSheet(head, body, footer = '', cls = '', nest = false) {
   if (nest && sheet.open) { const y = $('.content', sheet)?.scrollTop ?? 0, held = document.createDocumentFragment(); held.append(...sheet.childNodes); pages.push({ held, cls: sheet.className, y, pick: sheetPick }); } else pages = [];
   sheet.className = cls;
-  sheet.innerHTML = `<header><h2>${head}</h2><span class="acts">${pages.length ? btn('返回', 'back', { cls: 'quiet' }) : ''}<button class="btn quiet" data-do="close">关闭</button></span></header><div class="content">${body}</div>${footer ? `<footer>${footer}</footer>` : ''}`;
+  sheet.innerHTML = `<header><h2 id="sheet-title">${head}</h2><span class="acts">${pages.length ? btn('返回', 'back', { cls: 'quiet' }) : ''}<button class="btn quiet" data-do="close">关闭</button></span></header><div class="content">${body}</div>${footer ? `<footer>${footer}</footer>` : ''}`;
   untip();
   if (!sheet.open) sheet.showModal();
   $('.content', sheet).scrollTop = 0;
@@ -457,7 +457,7 @@ const DO = {
   removeCard() { pickCard({ head: '删掉哪一张', mode: 'remove', note: '选中的牌会从牌组里永久移除。', fn: uid => { closeSheet(); dispatch({ type: 'removeCard', uid }); } }); },
   leaveShop() { dispatch({ type: 'leaveShop' }); },
   sleep() { dispatch({ type: 'sleep' }); },
-  forge() { pickCard({ head: '给哪一张描金', mode: 'upgrade', note: '升级后本局一直有效。', fn: uid => { closeSheet(); dispatch({ type: 'forge', uid }); } }); },
+  forge() { pickCard({ head: '给哪一张描金', mode: 'upgrade', note: '升级后，这一程一直有效。', fn: uid => { closeSheet(); dispatch({ type: 'forge', uid }); } }); },
   leaveRest() { dispatch({ type: 'leaveRest' }); },
   option(d) {
     const opt = EVENTS[app.run.event.id].options.find(o => o.id === d.option), go = extra => { closeSheet(); dispatch({ type: 'event', option: opt.id, ...extra }); };
@@ -470,7 +470,7 @@ const DO = {
     } else if (opt.pick) pickCard({ head: opt.label, mode: opt.pick, note: `${opt.cost(app.run, app.run.event.roll)}。${opt.note}`, count: opt.count?.(app.run), fn: (uid, uids) => go(opt.count ? { uids } : { uid }) });
     else go({});
   },
-  leaveEvent() { dispatch({ type: 'leaveEvent' }); },
+  leaveEvent() { const { id, echo } = app.run.event; if (dispatch({ type: 'leaveEvent' }) && !echo) toast(EVENTS[id].bye, 3200); },
   sail() { dispatch({ type: 'sail' }); },
 
   /* 弹层内的选择 */

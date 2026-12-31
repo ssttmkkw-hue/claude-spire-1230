@@ -49,6 +49,7 @@ const PROBE = `(() => {
 
   const v = document.querySelector('.strip .info'); if (v && v.scrollWidth > v.clientWidth + 1) out.push('说明溢出');
   for (const p of document.querySelectorAll('.strip .plan, .coach p, .diff')) if (p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > p.clientHeight + 1) out.push('文字被裁 ' + p.textContent.slice(0, 12));
+  for (const a of document.querySelectorAll('.strip .more')) for (const b of document.querySelectorAll('.strip .plan')) { const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); if (q.width && p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push('说明栏按钮重叠 ' + a.textContent); }
   if ([...box.querySelectorAll('.when')].some(x => getComputedStyle(x).display !== 'inline')) out.push('条件文字被拆行');
   const side = document.querySelector('.mapinfo'); if (side && side.firstElementChild.getBoundingClientRect().top < side.getBoundingClientRect().top - 1) out.push('航线侧栏顶部被裁');
 

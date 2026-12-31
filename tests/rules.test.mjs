@@ -312,7 +312,7 @@ const EXPECT = {
   bellpaddle: { dmg: [7, 11], cost: [0, 0], exhaust: true }, bridgenote: { cost: [1, 0], hand: [1, 1], nextEnergy: [2, 2], exhaust: true },
   calmsail: { weak: [1, 1], block: [4, 8] }, twoshores: {}, dawnbell: { block: [13, 18], cost: [2, 2], nextEnergy: [1, 1], nextDraw: [2, 2], exhaust: true },
   starrite: { cost: [2, 1] },
-  dewsling: { dmg: [6, 9] }, reedcape: { block: [6, 9] }, springvial: { dmg: [4, 4], poison: [3, 5] }, naphouse: { block: [5, 8], buds: [6, 6] },
+  dewsling: { dmg: [6, 9] }, reedcape: { block: [5, 9] }, springvial: { dmg: [4, 4], poison: [3, 5] }, naphouse: { block: [5, 8], buds: [6, 6] },
   fluffrain: { dmg: [4, 6], poison: [1, 2] }, brooksprout: { buds: [5, 5], block: [3, 5], cost: [0, 0] }, mintwax: { poison: [4, 6] },
   wakestaff: { dmg: [7, 10], buds: [5, 5] }, hedgepath: { block: [5, 8], hand: [1, 1] }, budlantern: { buds: [6, 6], hand: [1, 1], cost: [1, 0] },
   amberfruit: { dmg: [14, 18], cost: [2, 2] }, nutshell: { block: [13, 17], buds: [5, 5], cost: [2, 2] }, vinetug: { weak: [1, 2], poison: [2, 3] },
