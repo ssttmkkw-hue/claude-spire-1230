@@ -214,6 +214,7 @@ function tip(el) {
   clearTimeout(tipTimer);
   tipTimer = setTimeout(() => {
     if (!el.isConnected || sheet.open || combat.playing) return;
+    if (el.dataset.do === 'card' && combat.sel) return; // 说明栏正写着效果与推演，提示框会盖住它
     const d = el.dataset, who = el.closest('.actor')?.dataset.who, c = combat.run?.combat, r = root.getBoundingClientRect();
     let html = '';
     if (d.do === 'card' && c) { const card = combat.hand.find(k => k.uid === Number(d.uid)); if (card) html = glossary(keywordsOf(card)) + sumsOf(card); } else if (el.matches('.chip.power')) html = `<b>能力</b>${[...new Set(c.powers.map(p => cardName(p)))].map(n => `<p>${n}</p>`).join('')}`;

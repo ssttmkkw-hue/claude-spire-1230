@@ -242,7 +242,11 @@ try {
       const told = X.interlude(); told.stats.memories.push({ act: 1, text: '推过一头搁浅的云鲸' }); told.stats.charters.push({ act: 1, kind: 'plain', ok: true });
       for (const [name, run] of [['航线', X.step(X.reward('normal'), { type: 'leaveReward' })], ['幕间', told], ['战斗奖励', X.reward('elite')], ['归航', X.over(true)], ['败局', X.fallen()], ['瞄准', X.crowd('lan')]]) {
         await show(run); await page.sleep(150);
-        if (name === '瞄准') await click('.hand .card');
+        if (name === '瞄准') {
+          const tip = 'document.querySelector("#tip").className === "show"', [x, y] = await page.eval('(() => { const r = document.querySelector(".hand .card").getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()');
+          if (w > 1000) { await page.cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 300 }); await page.cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await page.wait(tip); }
+          await click('.hand .card'); await page.sleep(600); assert.equal(await page.eval(tip), false, '选中后悬停提示不盖住说明栏');
+        }
         if (['归航', '败局'].includes(name)) { await snap(`${w}x${h}-${name}-首屏`); await page.eval('(() => { const d = document.querySelector(".fights"); d.open = true; d.scrollIntoView({ block: "center" }); })()'); }
         await auditor(page)(`${w}×${h} ${name}`); await snap(`${w}x${h}-${name}`);
       }

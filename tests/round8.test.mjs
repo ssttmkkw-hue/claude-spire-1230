@@ -55,6 +55,14 @@ test('规则第 6 版时存下的战斗能直接续玩，不需要迁移', () =>
   assert.ok(fights > 5); assert.deepEqual(CARDS.reedcape.fx, [{ op: 'block', n: [5, 9] }]);
 });
 
+test('第 4 版存档：没有难度字段，补成顺风，敌人生命按剩余比例换算，还能续玩', async () => {
+  const { migrateRun } = await import('../src/save.js'), v5 = JSON.parse(readFileSync(new URL('./fixtures/old-saves.json', import.meta.url), 'utf8'))['v5-lan-boss'];
+  // 第 5 版只加了难度字段，把它去掉就是第 4 版的样子。
+  const v4 = structuredClone(v5); v4.v = 4; delete v4.diff; for (const e of v4.combat.enemies) delete e.diff;
+  const run = migrateRun(v4); assert.equal(validateRun(run), null); assert.deepEqual(run, migrateRun(v5));
+  assert.ok(act(run, { type: 'endTurn' }).ok);
+});
+
 test('术语统一：同一件事只用一个叫法', () => {
   const src = new URL('../src/', import.meta.url), text = readdirSync(src, { recursive: true }).filter(f => /^(ui|data|core)\/.*\.js$/.test(f)).map(f => readFileSync(new URL(f, src), 'utf8').split('\n').filter(l => !/^\s*(\/\/|\/?\*)/.test(l)).map(l => l.replace(/\/\/ .*$/, '').replace(/\/\*.*?\*\//g, '')).join('\n')).join('\n');
   for (const [bad, good] of [['怪物', '幻兽或敌人'], ['护甲', '格挡'], ['血量', '生命'], ['掉血', '失血'], ['扣血', '失去生命'], ['关卡', '层'], ['牌库', '牌组或抽牌堆'], ['墓地', '弃牌堆'], ['法力', '能量'], ['回血', '回复生命'], ['本局', '这一程']]) assert.ok(!text.includes(bad), `“${bad}”应写成“${good}”`);
