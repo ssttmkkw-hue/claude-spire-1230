@@ -3,6 +3,8 @@
 import { $, $$ } from './view.js';
 
 export const HOLD = 350, SLIP = 10, DRAG = 8;
+/** 重画前后是不是同一个按钮：全部 data- 属性都相同。 */
+const sameKey = (a, b) => JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
 const FOCUSABLE = 'button:not(:disabled), input, [tabindex="0"]';
 const seen = el => el.offsetWidth > 0 && getComputedStyle(el).visibility !== 'hidden';
 
@@ -41,6 +43,7 @@ export class Input {
     this.drop(); // 第二根手指按下时，前一次作废
     if (!e.isPrimary || e.button > 0) return;
     const el = e.target.closest?.('.hand .card, .foe, .card, .hero, .relic, .slot'), p = this.press = { id: e.pointerId, x: e.clientX, y: e.clientY, el, touch: e.pointerType !== 'mouse' };
+    if (!p.touch) p.btn = e.target.closest?.('[data-do]');
     if (!el) return;
     if (p.touch) p.timer = setTimeout(() => { if (this.press !== p) return; p.held = true; this.swallow = performance.now() + 700; this.act.hold(el); }, HOLD);
     p.card = !p.touch && this.fighting && el.matches('.hand .card') ? el : null;
@@ -72,6 +75,12 @@ export class Input {
       this.swallow = performance.now() + 80;
       setTimeout(() => { this.swallow = 0; });
       this.act.tap(p.card);
+      return;
+    }
+    // 按住按钮时画面正好重画，原按钮被换掉，浏览器同样不发 click。松手处若还是同一个按钮，就补上这一下。
+    if (p.btn && !p.btn.isConnected && !this.combat.playing?.blocking) {
+      const now = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-do]');
+      if (now && !now.disabled && sameKey(now, p.btn)) this.act.tap(now);
     }
   }
 

@@ -1,25 +1,36 @@
 # 整局记录
 
-当前目录的六份记录对应规则版本 5，由 `tests/simulate.mjs --save` 生成。每份写明规则版本、角色、难度、代理、动作数、路线与敌人实例编号、终局牌组的实例编号、全部动作，以及每一步之后的状态摘要。
+当前目录的六份记录对应规则版本 6，`builds/` 里是四条构筑的顺风胜局。全部由 `tests/simulate.mjs --save` 生成。每份写明规则版本、角色、难度、代理、动作数、路线与敌人实例编号、终局牌组的实例编号、全部动作，以及每一步之后的状态摘要。
 
 ```sh
-node tests/simulate.mjs --replay tests/replays/lan-plan-1010-win.json
+node tests/simulate.mjs --replay tests/replays/lan-plan-1008-win.json
 ```
 
 重放会逐步比对摘要。不一致时指出最早分歧的步号、动作、字段、两边的数值和随机游标。规则版本不符、动作缺失、末尾多出动作，都会报错并返回非零退出码。摘要的字段见 `tests/replay.mjs` 的 `FIELDS`。
 
 |记录|难度|步数|结果|
 |---|---|---:|---|
-|`lan-base-1001-lose.json`|顺风|299|第 2 幕第 10 层战败，生命 0|
-|`lan-base-gale-1001-lose.json`|凌风|287|第 2 幕第 10 层战败，生命 0|
-|`lan-base-novice-1001-lose.json`|见习|261|第 2 幕第 10 层战败，生命 0|
-|`lan-plan-1010-win.json`|顺风|449|三幕胜局，生命 43|
-|`ling-base-1001-lose.json`|顺风|277|第 2 幕第 10 层战败，生命 0|
-|`ling-plan-1003-win.json`|顺风|514|三幕胜局，生命 69|
+|`lan-plan-1008-win.json`|顺风|654|三幕胜局，生命 36|
+|`lan-step-1004-lose.json`|顺风|284|第 2 幕第 10 层战败|
+|`lan-step-gale-1007-lose.json`|凌风|402|第 2 幕第 10 层战败|
+|`lan-step-novice-1000-lose.json`|见习|370|第 3 幕第 6 层战败|
+|`ling-plan-1002-win.json`|顺风|567|三幕胜局，生命 15|
+|`ling-step-1001-lose.json`|顺风|349|第 2 幕第 10 层战败|
+
+|构筑胜局|步数|终局生命|构筑牌占非基础牌|
+|---|---:|---:|---:|
+|`builds/lan-burst-1000-win.json`，蓄色爆发|467|16|13/19|
+|`builds/lan-trickle-1019-win.json`，分次花费|548|78|10/18|
+|`builds/ling-venom-1026-win.json`，传毒|493|16|19/21|
+|`builds/ling-blossom-1009-win.json`，催花|504|47|14/19|
+
+构筑成员见 `tests/agent.mjs` 的 `BUILDS`。
 
 ## 历史记录
 
-`v3/` 与 `v4/` 是第 3、4 轮的原始记录，只读不改，由 `tests/replay.test.mjs` 自动对照。
+`v3/`、`v4/`、`v5/` 是以前各轮的原始记录，只读不改，由 `tests/replay-old.test.mjs` 自动对照。
+
+**第 5 版到第 6 版。** 结算规则没有变，变的是内容数值，清单见 [第 7 轮平衡记录](../../docs/平衡记录-第7轮.md)。`tests/patches/round6.mjs` 保存旧数值，载入后第 5 版记录仍逐步一致。游戏本身不载入它。
 
 **第 4 版到第 5 版。** 规则只增加了三档难度。顺风下的动作序列、结局、金币、随机游标和最后一次失血全部相同，新记录多了逐步摘要。
 

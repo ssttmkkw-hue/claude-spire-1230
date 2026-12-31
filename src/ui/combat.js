@@ -288,7 +288,7 @@ export class CombatView {
     const live = liveContext(run, aim ? foe : null, card), sums = formula(card.id, card.up, live);
     el.innerHTML = `<div class="info"><h3>${def.name}${card.up ? '<i class="gild">已升级</i>' : ''}<small>${cardCost(card)} 费${card.letter ? ' · 来信' : ''}</small><button class="more" data-do="cardInfo" aria-label="查看${def.name}详情">详情</button><button class="more" data-do="cancel" aria-label="收起${def.name}">收起</button></h3>
       <p class="cardtext">${textHtml(describe(card.id, card.up, live))}</p>${sums.length ? `<p class="sum">${sums.join('；')}</p>` : ''}
-      <p class="calc"><i class="tag">打出</i>${why || this.effects(all)}</p>
+      <p class="calc"><i class="tag">打出</i>${why || this.effects(all) || (def.type === 'power' ? '能力留在场上，本场一直有效。' : '眼下没有变化。')}</p>
       <p class="calc post"><i class="tag mint">寄出</i>${noMail || this.mailText(post)}</p></div>
       <div class="acts">${this.nowPlan()}${this.playPlan('打出', why, all, many)}<button class="btn mint plan" data-do="mail" ${noMail ? `disabled title="${noMail}"` : ''}><span>寄给明天</span>${post ? brief(post.after) : '<b>不能寄</b>'}</button></div>`;
   }
@@ -354,7 +354,8 @@ export class CombatView {
     if (color) out.push(`风彩 ${color > 0 ? '+' : ''}${color}（余 ${v.color}）`);
     if (v.str) out.push(`力量 +${v.str}`);
     if (v.dex) out.push(`敏捷 +${v.dex}`);
-    for (const [id, n] of Object.entries(v.made)) out.push(`${CARDS[id].name} +${n}`);
+    for (const [id, n] of v.made) out.push(`${CARDS[id].name} +${n}`);
+    if (v.energy > run.combat.energy) out.push(`能量 +${v.energy - run.combat.energy}`);
     if (v.next.energy) out.push(`下回合能量 +${v.next.energy}`);
     if (v.next.draw) out.push(`下回合多抽 ${v.next.draw}`);
     if (v.heal > 0) out.push(`生命 +${v.heal}`);

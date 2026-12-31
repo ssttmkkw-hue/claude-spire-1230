@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { launch, serve } from './cdp.mjs';
 import { act, newRun } from '../../src/core/run.js';
 import { templateMap } from '../../src/core/map.js';
-import { CARDS } from '../../src/data/cards.js';
+import { CARDS, CHARACTERS } from '../../src/data/cards.js';
 import { EVENTS, EVENT_LIST } from '../../src/data/events.js';
 import { ENEMIES } from '../../src/data/enemies.js';
 import { RELIC_LIST } from '../../src/data/relics.js';
@@ -68,7 +68,7 @@ try {
   if (!fast) {
   // 一、桌面鼠标：从空存档走完三幕胜局，途中刷新续玩。
   await page.size(1440, 900);
-  const seed = process.env.WIN_SEED || '1010';
+  const seed = process.env.WIN_SEED || '1012';
   const win = await drive(await start(seed), { label: 'desk', calmAfter: 90 });
   assert.equal(win.run.result, 'win');
   await page.wait('document.querySelector(".over.win")');
@@ -78,7 +78,7 @@ try {
   report.push(`桌面三幕胜局：种子 ${seed}，${win.n} 步，生命 ${win.run.hp}/${win.run.maxHp}`);
 
   // 禾铃同样从选角开始，打完三幕。
-  const ling = await drive(await start(process.env.LING_SEED || '1003', 'ling'), { label: 'desk-ling', calmAfter: 120 });
+  const ling = await drive(await start(process.env.LING_SEED || '1004', 'ling'), { label: 'desk-ling', calmAfter: 120 });
   assert.equal(ling.run.result, 'win');
   await page.wait('document.querySelector(".over.win")'); await audit('desk-ling-over'); await snap('desk-ling-over');
   assert.ok(await page.eval('document.querySelector(".sign").textContent.includes("禾铃")'));
@@ -94,7 +94,7 @@ try {
   await click('[data-do="retry"]');
   await page.wait('document.querySelector(".mapscreen")');
   run = await load();
-  assert.equal(run.seed, '5'); assert.equal(run.hp, 76); assert.equal(run.result, null);
+  assert.equal(run.seed, '5'); assert.equal(run.hp, CHARACTERS.lan.hp); assert.equal(run.result, null);
   report.push(`竖屏失败后同种重开：种子 5，第 ${lose.run.floor} 层失败，来源 ${lose.run.stats.lastHit.source}`);
   const phone = await drive(run, { label: 'phone', until: r => r.act > 1 });
   assert.equal(phone.run.act, 2);
@@ -104,13 +104,13 @@ try {
   assert.equal(wilt.run.result, 'lose');
   await page.wait('document.querySelector(".over.lose")'); await audit('phone-ling-over');
   await click('[data-do="retry"]'); await page.wait('document.querySelector(".mapscreen")');
-  run = await load(); assert.equal(run.char, 'ling'); assert.equal(run.hp, 70); assert.equal(run.seed, '5');
+  run = await load(); assert.equal(run.char, 'ling'); assert.equal(run.hp, CHARACTERS.ling.hp); assert.equal(run.seed, '5');
   const sprout = await drive(run, { label: 'phone-ling', until: r => r.act > 1 });
   assert.equal(sprout.run.act, 2);
   report.push(`竖屏禾铃战败后同种重开，再走完第一幕：${sprout.n} 步`);
 
   // 手机也各走完一整条三幕胜局：岚沐竖屏、禾铃横屏，全程单指点按。
-  for (const [char, sd, w, h] of [['lan', '1010', 390, 844], ['ling', '1003', 844, 390]]) {
+  for (const [char, sd, w, h] of [['lan', '1012', 390, 844], ['ling', '1004', 844, 390]]) {
     await page.size(w, h, true);
     const full = await drive(await start(sd, char), { label: `touch-${char}`, calmAfter: 1 });
     assert.equal(full.run.result, 'win'); await page.wait('document.querySelector(".over.win")'); await audit(`touch-${char}-over`);
@@ -120,7 +120,7 @@ try {
   await page.size(1280, 720);
   const sunk = await drive(await start('5', 'ling'), { label: 'desk-lose', choose: r => (r.phase === 'combat' && !r.combat.pending ? { type: 'endTurn' } : decide(r)), calmAfter: 1 });
   assert.equal(sunk.run.result, 'lose'); await page.wait('document.querySelector(".over.lose")'); await click('[data-do="retry"]'); await page.wait('document.querySelector(".mapscreen")');
-  run = await load(); assert.deepEqual([run.char, run.seed, run.hp, run.result], ['ling', '5', 70, null]); await drive(run, { label: 'desk-again', until: r => r.phase === 'reward' });
+  run = await load(); assert.deepEqual([run.char, run.seed, run.hp, run.result], ['ling', '5', CHARACTERS.ling.hp, null]); await drive(run, { label: 'desk-again', until: r => r.phase === 'reward' });
   report.push(`桌面战败后同种重开：第 ${sunk.run.floor} 层失败，重开后打赢第一场`);
 
   }
@@ -171,6 +171,33 @@ try {
 
   // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
   const put = async r => { await page.eval(`__put(${JSON.stringify(r)})`); await page.reload(); await click('[data-do="continue"]'); };
+
+  // 每张牌的原版与升级版、每瓶药水都真的选中一次：说明栏要写出推演，打出键要在。
+  {
+    const field = char => { const r = newRun({ seed: '8', char }); Object.assign(r, { phase: 'map', map: templateMap(1), events: [], enc: { queue: [2], last: null, elites: [] } }); const f = act(r, { type: 'travel', node: '1-1-m' }).run; Object.assign(f.combat, { energy: 9, [char === 'lan' ? 'color' : 'buds']: 5 }); f.combat.enemies.forEach(e => { e.poison = 2; }); return f; };
+    const calm = `localStorage.setItem('fengji.prefs', '{"motion":"calm","helped":true}')`;
+    let cards = 0, vials = 0;
+    await page.size(1440, 900); await page.eval(calm);
+    for (const char of ['lan', 'ling']) {
+      const all = Object.values(CARDS).filter(c => c.pool === char || c.pool === 'shared').flatMap(c => (c.rarity === 'temp' ? [[c.id, false]] : [[c.id, false], [c.id, true]]));
+      for (let i = 0; i < all.length; i += 8) {
+        const f = field(char); f.combat.hand = all.slice(i, i + 8).map(([id, up]) => ({ uid: f.nextUid++, id, up, src: null })); await put(f);
+        for (const k of f.combat.hand) {
+          await click(`.hand .card[data-uid="${k.uid}"]`); const say = await page.eval('document.querySelector(".strip .calc")?.textContent ?? ""');
+          assert.ok(say.length > 3 && !/undefined|NaN/.test(say), `${CARDS[k.id].name}${k.up ? '+' : ''}：${say}`); assert.ok(await page.eval('!!document.querySelector(".strip .plan:not(.now)")'), CARDS[k.id].name);
+          assert.deepEqual(page.errors, [], CARDS[k.id].name); await click('.strip [data-do="cancel"]'); cards++;
+        }
+      }
+      for (const id of Object.keys(POTIONS)) { const f = field(char); f.hp = 30; f.potions = [id, null]; await put(f); await click('.top .slot[data-slot="0"]'); assert.ok((await page.eval('document.querySelector(".strip .calc").textContent')).length > 2, id); assert.deepEqual(page.errors, [], id); vials++; }
+      // 会生成临时牌的两张，从选中到打出走完整个流程。
+      const f = field(char), k = f.combat.hand[0]; k.id = char === 'lan' ? 'shuttlebox' : 'seedpack'; await put(f); await click(`.hand .card[data-uid="${k.uid}"]`);
+      assert.match(await page.eval('document.querySelector(".strip .calc").textContent'), char === 'lan' ? /彩羽签 \+2/ : /蜜露瓣 \+2/);
+      await click('.strip [data-do="confirm"]'); await idle(); assert.deepEqual(await load(), act(f, { type: 'play', uid: k.uid, target: f.combat.enemies[0].uid }).run);
+    }
+    assert.equal(cards, 2 * (72 + 8) + 2, '两名角色各自的牌加公用牌，原版与升级版，外加两张临时牌');
+    report.push(`逐张选中：牌 ${cards} 次、药水 ${vials} 次，都有推演和打出键，生成临时牌的两张实打通过`); await page.size(390, 844, true);
+  }
+
   const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
   run = enter('shop', 1);
   await put(run);
@@ -205,7 +232,7 @@ try {
   for (const u of [u1, u2, u3, u1, u3]) await click(`dialog [data-uid="${u}"]`);
   await click('dialog [data-do="sheetConfirm"]');
   now = await load();
-  assert.equal(now.hp, 67); assert.deepEqual(now.deck.filter(c => c.up).map(c => c.uid), [u2, u3]);
+  assert.equal(now.hp, run.hp - 9); assert.deepEqual(now.deck.filter(c => c.up).map(c => c.uid), [u2, u3]);
   run = enter('event', 2, 0, ['lampbreeze']);
   await put(run);
   await click('[data-option="lend"]'); await click('dialog [data-slot="1"]');

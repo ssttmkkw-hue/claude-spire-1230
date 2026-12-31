@@ -259,6 +259,19 @@ try {
     report.push(`只用键盘：双敌战 ${n} 步取胜，商店删牌成交，焦点全程可见`);
   }
 
+  // 十、按住按钮时动画收尾、按钮被重画，松手仍算点到；松在别处不算。
+  if (part(10)) {
+    await page.size(1280, 720);
+    for (const away of [false, true]) {
+      const run = duo(), h = setHand(run, ['shuttle', 'sailknot', 'shuttle']); await put(run, { motion: 'std' }); await click(`.hand .card[data-uid="${h.sailknot}"]`); await click('.strip [data-do="confirm"]');
+      const next = act(run, { type: 'play', uid: h.sailknot, target: run.combat.enemies[0].uid }).run; await rev(next.rev);
+      const p = await at('.end'); await page.eval('window.__end = document.querySelector(".end")'); await mouse('mousePressed', p, { buttons: 1 }); await page.wait('!window.__end.isConnected');
+      await mouse('mouseReleased', away ? [p[0], 200] : p); await page.sleep(300); await idle();
+      assert.deepEqual(await load(), away ? next : act(next, { type: 'endTurn' }).run, away ? '松在别处不结束回合' : '结束回合恰好一次');
+    }
+    report.push('按住结束回合时按钮被重画：松手仍结束一次，松在别处不触发');
+  }
+
   // 九、声音设置与配乐场景。
   if (part(9)) {
     await put(door('elite', 2)); assert.equal(await peek('app.audio.stats.deck'), 'elite/2');
