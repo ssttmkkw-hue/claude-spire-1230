@@ -36,8 +36,9 @@ async function frames(ms, during) {
 /** 整机占用百分比。同一台机器上别的程序会挤占处理器，帧时间只在空闲时才有意义。 */
 const ticks = () => cpus().reduce(([i, n], { times: t }) => [i + t.idle, n + t.idle + t.user + t.nice + t.sys + t.irq], [0, 0]);
 async function busy(ms) { const a = ticks(); await page.sleep(ms); const b = ticks(); return Math.round(100 * (1 - (b[0] - a[0]) / (b[1] - a[1]))); }
-/** 最多等三分钟。等不到也照测，不放宽上限，只把占用写进结果。 */
-async function idle() { let v; for (let i = 0; i < 180; i++) if ((v = await busy(1000)) < 25) break; return v; }
+/** 整段合计最多等 90 秒。等不到也照测，不放宽上限，只把占用写进结果。原来每个场景各等三分钟，机器忙时光等就要近一小时。 */
+let patience = 90;
+async function idle() { let v = await busy(1000); while (v >= 25 && patience-- > 0) v = await busy(1000); return v; }
 /** 从性能记录里取光栅化总耗时。它在别的线程上，帧间隔里看不出来，手机却会因此发热掉帧。 */
 async function raster(ms, during) {
   await page.cmd('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { includedCategories: ['disabled-by-default-devtools.timeline', 'devtools.timeline', 'cc'], excludedCategories: ['*'] } });
@@ -76,7 +77,7 @@ try {
         const f = await frames(4000, during);
         await page.cmd('Emulation.setCPUThrottlingRate', { rate: 1 });
         line.push(`${name} ${f.p50}/${f.p95}/${f.max}，光栅 ${heat}`);
-        assert.ok(f.p95 <= cap, `${label} ${name}：第 95 百分位 ${f.p95} 毫秒，上限 ${cap}`);
+        assert.ok(f.p95 <= cap, `${label} ${name}：第 95 百分位 ${f.p95} 毫秒，上限 ${cap}，整机占用 ${load}%`);
         assert.ok(heat <= budget, `${label} ${name}：每秒光栅化 ${heat} 毫秒，上限 ${budget}`);
       };
       await measure('标题', 250);
@@ -145,9 +146,9 @@ try {
     assert.ok(run.combat, '应当还在战斗中'); await page.sleep(1200);
     const end = await census(); assert.deepEqual(await load(), plain(run), '界面与规则走到同一状态');
     assert.ok(end.listeners <= mid.listeners + 4, `监听器 ${mid.listeners} → ${end.listeners}`); assert.ok(end.heap - mid.heap < 1.5, `内存 ${mid.heap} → ${end.heap}`); assert.equal(end.debris + end.motes, 0); assert.ok(run.combat.log.length <= 100, '战斗记录有上限'); assert.ok(bytes < 200000);
-    await page.cmd('Emulation.setCPUThrottlingRate', { rate: 4 }); const f = await frames(3000, () => click('.end')); await page.cmd('Emulation.setCPUThrottlingRate', { rate: 1 }); assert.ok(f.p95 <= 33, `第 35 回合第 95 百分位 ${f.p95}`);
+    const load3 = await idle(); await page.cmd('Emulation.setCPUThrottlingRate', { rate: 4 }); const f = await frames(3000, () => click('.end')); await page.cmd('Emulation.setCPUThrottlingRate', { rate: 1 }); assert.ok(f.p95 <= 33, `第 35 回合第 95 百分位 ${f.p95}，开测前整机占用 ${load3}%`);
     await auditor(page)('第 35 回合'); await snap('390x844-第35回合');
-    say(`单场打到第 35 回合：内存 ${mid.heap}→${end.heap} MB，监听器 ${mid.listeners}→${end.listeners}，两槽存档共约 ${Math.round(bytes / 1000)} 千字符，战斗记录 ${run.combat.log.length} 条；敌方回合第 95 百分位 ${f.p95} 毫秒（降速 4 倍）`);
+    say(`单场打到第 35 回合：内存 ${mid.heap}→${end.heap} MB，监听器 ${mid.listeners}→${end.listeners}，两槽存档共约 ${Math.round(bytes / 1000)} 千字符，战斗记录 ${run.combat.log.length} 条；敌方回合第 95 百分位 ${f.p95} 毫秒（降速 4 倍，开测前整机占用 ${load3}%）`);
   }
 
   /* 四、旧档迁移：从标题继续，再走到本场或本页结束 */
