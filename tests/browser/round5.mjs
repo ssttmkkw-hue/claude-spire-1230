@@ -272,6 +272,20 @@ try {
     report.push('按住结束回合时按钮被重画：松手仍结束一次，松在别处不触发');
   }
 
+  // 十一、手指按着一张牌时手牌挪位，松手选中的仍是按下的那张。
+  if (part(11)) {
+    await page.size(390, 844, true); const run = duo(); setHand(run, ['shuttle', 'sailknot', 'shuttle']); await put(run); await page.sleep(500);
+    const uid = await page.eval('Number(document.querySelector(".hand .card:nth-child(2)").dataset.uid)'), p = await at('.hand .card:nth-child(2)');
+    for (const dx of [-64, 64, -127]) {
+      await page.cmd('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p[0], y: p[1] }] });
+      await page.eval(`document.querySelectorAll('.hand .card').forEach(e => { e.style.translate = '${dx}px'; })`);
+      await page.cmd('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.sleep(150);
+      assert.equal(await peek('combat.sel?.uid'), uid, `挪位 ${dx}：选中按下的那张`);
+      await page.eval(`document.querySelectorAll('.hand .card').forEach(e => { e.style.translate = ''; })`); await click('.strip [data-do="cancel"]'); await page.sleep(300);
+    }
+    assert.deepEqual(await load(), JSON.parse(JSON.stringify(run))); report.push('触屏按住时手牌挪位：松手选中按下的那张，局面不变');
+  }
+
   // 九、声音设置与配乐场景。
   if (part(9)) {
     await put(door('elite', 2)); assert.equal(await peek('app.audio.stats.deck'), 'elite/2');

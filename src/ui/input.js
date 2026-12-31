@@ -18,6 +18,7 @@ export class Input {
     this.swallow = 0; // 到此刻为止的 click 不算数
     this.kind = 'mouse';
     this.lastTap = null;
+    this.meant = null; // 触屏刚松开的那张手牌
     const on = (t, k, f, o) => t.addEventListener(k, f, o);
     on(document, 'pointerdown', e => this.down(e), true);
     on(document, 'pointermove', e => this.move(e), true);
@@ -77,6 +78,8 @@ export class Input {
       this.act.tap(p.card);
       return;
     }
+    // 触屏的 click 由浏览器随后补发，落点按松手后的画面算。先记下手指按住的是哪张牌，由 click 认领。
+    if (p.touch && !p.held && p.el?.matches('.hand .card') && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= SLIP) this.meant = { el: p.el, t: performance.now() };
     // 按住按钮时画面正好重画，原按钮被换掉，浏览器同样不发 click。松手处若还是同一个按钮，就补上这一下。
     if (p.btn && !p.btn.isConnected && !this.combat.playing?.blocking) {
       const now = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-do]');
@@ -130,11 +133,13 @@ export class Input {
   /* ---------- 点按与右键 ---------- */
 
   click(e) {
-    const { combat, sheet } = this;
+    const { combat, sheet, meant } = this;
+    this.meant = null;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.detail && performance.now() < this.swallow) { stop(); this.swallow = 0; return; }
     if (combat.playing?.blocking && !sheet.open) { stop(); combat.skip(); return; }
-    const el = e.target.closest('[data-do]');
+    const held = e.detail && meant?.el.isConnected && this.fighting && performance.now() - meant.t < 400 ? meant.el : null;
+    const el = held || e.target.closest('[data-do]');
     if (!el) return;
     // 双击的第二下常常落在刚换出来的新按钮上。同一点、四分之一秒内、画面已换，就不算。
     const now = performance.now(), tap = this.lastTap;

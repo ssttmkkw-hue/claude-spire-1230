@@ -9,6 +9,7 @@ import { auditor } from './audit.mjs';
 import * as X from './scenes.mjs';
 import { act, newRun } from '../../src/core/run.js';
 import { STREAMS } from '../../src/core/rng.js';
+import { CARDS } from '../../src/data/cards.js';
 import { DIFFS } from '../../src/data/diffs.js';
 import { decide } from '../agent.mjs';
 
@@ -141,12 +142,13 @@ try {
     await page.size(390, 844, true); await fresh(); const run = X.duo(); await put(run); await hook();
     const tab = await page.open(); await tab.size(390, 844, true); await tab.goto(site.url); await tab.click('[data-do="continue"]'); await tab.wait('document.querySelector(".combat")'); await hook(tab);
     await page.wait('document.querySelector("dialog[open]")?.textContent.includes("正在另一个页面")'); await snap('存档-另一页接手');
+    // 存档可能由另一个标签页写入，浏览器跨进程同步本地存储有短暂延迟，先等本页看到新序号再比对整份状态。
     // 旧页还没反应过来就动手：两页同时提交，只有掌舵的一页写得进去，存档始终完整。
     for (let i = 0; i < 6; i++) {
       const [now, later] = i % 2 ? [page, tab] : [tab, page]; await now.eval('window.__app.app.screen'); const before = await load();
       if (i) { await now.front(); await now.eval(`(() => { document.querySelector('dialog [data-do="reread"]')?.click(); })()`); await later.wait('document.querySelector("dialog[open]")'); }
       const go = p => p.eval(`window.__app.app.dispatch({ type: 'endTurn' })`), [a, b] = await Promise.all([go(now), go(later)]);
-      assert.deepEqual([a, b], [true, false], `第 ${i + 1} 轮只有接手的一页能走`); const after = await load(); assert.deepEqual(after, plain(X.step(before, { type: 'endTurn' }))); if (after.hp < 40) break;
+      assert.deepEqual([a, b], [true, false], `第 ${i + 1} 轮只有接手的一页能走`); await rev(before.rev + 1); const after = await load(); assert.deepEqual(after, plain(X.step(before, { type: 'endTurn' }))); if (after.hp < 40) break;
     }
     await tab.cmd('Page.close'); await page.front(); await page.eval(`document.querySelector('dialog [data-do="reread"]')?.click()`); await page.sleep(300); assert.ok(await page.eval('!!document.querySelector(".combat") && !document.querySelector("dialog[open]")'));
     // 没有网页锁的浏览器：靠写入前核对，旧页同样写不进去。
@@ -207,6 +209,19 @@ try {
     await put(X.step(X.step(X.reward(), { type: 'skipCard' }), { type: 'leaveReward' })); await click('.node.can'); const picked = await page.eval('document.querySelector(".node.picked").dataset.node'); await page.size(390, 844, true); await page.sleep(200); assert.equal(await page.eval('document.querySelector(".node.picked").dataset.node'), picked); assert.ok(await page.eval('(() => { const n = document.querySelector(".node.picked").getBoundingClientRect(), s = document.querySelector(".scroller").getBoundingClientRect(); return n.top >= s.top && n.bottom <= s.bottom; })()'), '旋转后选中的落脚点仍在画面里'); await audit('旋转后的航线');
     await put(X.door('shop')); await click('[data-do="removeCard"]'); await click('dialog .card'); await page.size(844, 390, true); await page.sleep(200); await audit('弹层里旋转'); assert.ok(await page.eval('!!document.querySelector("dialog .card.picked")')); await close();
     report.push('横竖屏来回旋转 10 次：选中的牌、落脚点、弹层都在，局面不变；横屏长按、滑动、触摸取消各 5 次不出牌');
+  }
+
+  /* 八、信封与来信：寄出后信封写着牌名和下回合的费用，来信印章不盖住牌名与牌文。 */
+  if (part(8)) {
+    for (const [w, h] of views) {
+      await page.size(w, h, w < 1000); await prefs(); const run = X.letter(), k = run.combat.hand.find(c => c.letter); Object.assign(k, { id: 'prismpedal', discount: 1 }); await put(run); await page.sleep(500);
+      const deep = await page.eval(`(() => { const c = document.querySelector('.card:has(.stamp)'), s = c.querySelector('.stamp').getBoundingClientRect(), r = document.createRange(); let worst = 0; for (const q of ['.cname', '.ctext']) { r.selectNodeContents(c.querySelector(q)); for (const b of r.getClientRects()) if (Math.min(b.right, s.right) - Math.max(b.left, s.left) > 3) worst = Math.max(worst, Math.min(b.bottom, s.bottom) - Math.max(b.top, s.top)); } return worst; })()`);
+      assert.ok(deep <= (h > w && w < 500 ? 10 : 6), `${w}×${h} 来信印章压住文字 ${deep} 像素`); // 行盒上下各有约 3 像素空白；竖屏的“已升级”标签可略微相接
+      const mail = run.combat.hand.find(c => !c.letter); await click(`.hand .card[data-uid="${mail.uid}"]`); await click('.strip [data-do="mail"]'); await rev(run.rev + 1); await page.sleep(900);
+      const box = await page.eval('(() => { const m = document.querySelector(".mailbox"), r = m.getBoundingClientRect(); return { w: r.width, h: r.height, t: m.innerText, hit: m.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }; })()');
+      assert.ok(box.w > 60 && box.h >= 44 && box.hit && box.t.includes(CARDS[mail.id].name) && box.t.includes('明天回手'), `${w}×${h} 寄出后看不到信封：${JSON.stringify(box)}`); await snap(`${w}x${h}-寄出后的信封`);
+    }
+    report.push(`${views.length} 种视口寄信后信封都写着牌名，来信印章不盖牌文`);
   }
   if (soft?.length) console.log(JSON.stringify(soft, null, 1));
 
