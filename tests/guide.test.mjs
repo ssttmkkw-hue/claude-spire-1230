@@ -50,6 +50,19 @@ test('意图提示写计入状态后的数值，与敌人头顶一致', () => {
   assert.deepEqual(hits, Array(shown.t).fill(shown.n));
 });
 
+test('禾铃的格挡提示会说明自动开花的那一份', () => {
+  const tip = buds => nextTip(scene({ char: 'ling', hand: ['naphouse'], buds, foe: { move: 2 } }).run, ['intent']).text;
+  assert.match(tip(1), /得 5 格挡，还凑满 3 盏芽灯，回合结束会自动开花再加格挡。.*从 9 降到 0/);
+  assert.doesNotMatch(tip(0), /凑满/);
+});
+
+test('寄信提示不点名这回合还能挡下失血的牌', () => {
+  const seen = TIP_IDS.filter(k => k !== 'mail'), say = (hand, patch) => { const s = scene({ hand, energy: 1, ...patch }); return [s, nextTip(s.run, seen)]; };
+  let [s, tip] = say(['sailknot', 'shuttle']); assert.match(tip.text, /晴梭掠/); eq(s.run.combat.hand.length, 2);
+  [s, tip] = say(['sailknot']); eq(tip, null);
+  [s, tip] = say(['sailknot'], { player: { block: 30 } }); assert.match(tip.text, /帆边结/);
+});
+
 test('没有合适的牌时改用说明，不点名手牌', () => {
   const s = scene({ hand: ['shuttle'], energy: 0 }), tip = nextTip(s.run, ['intent']);
   eq(tip.id, 'block'); eq(tip.at, '.energy'); assert.notEqual(nextTip(s.run, ['intent', 'block'])?.id, 'attack');

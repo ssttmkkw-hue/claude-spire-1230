@@ -9,6 +9,12 @@ const quote = card => `“${CARDS[card.id].name}”`;
 const at = card => `.hand .card[data-uid="${card.uid}"]`;
 const spends = fx => fx.some(e => ['spend', 'spendHit', 'budHit'].includes(e.op) || [e.then, e.each, e.after].some(l => l && spends(l)));
 
+/** 这张牌现在打出就能少失血。劝人寄信时要避开它。 */
+const saves = (run, c, k) => {
+  const v = previewAction(run, { type: 'play', uid: k.uid, target: c.enemies.find(e => e.hp > 0).uid });
+  return !v.error && v.after.loss < forecast(run).loss;
+};
+
 /** 每条返回 { text, at }，眼下不适用时返回 null，留到合适的时候再出现。次序就是讲解次序。 */
 const FIGHT = {
   intent(run, c) {
@@ -21,7 +27,7 @@ const FIGHT = {
       .filter(({ v }) => !v.error && !v.unknown && v.block > c.player.block && v.after.loss < now).sort((a, b) => a.v.after.loss - b.v.after.loss || a.k.uid - b.k.uid)[0];
     const head = `这回合有 ${c.energy} 点能量，牌左上角写着费用。`;
     if (!best) return { at: '.energy', text: `${head}格挡会先替生命挨打，到你下回合开始时清空。` };
-    return { at: at(best.k), text: `${head}${quote(best.k)}花 ${cardCost(best.k)} 费得 ${best.v.block - c.player.block} 格挡，这回合的失血会从 ${now} 降到 ${best.v.after.loss}。` };
+    return { at: at(best.k), text: `${head}${quote(best.k)}花 ${cardCost(best.k)} 费得 ${best.v.block - c.player.block} 格挡${run.char === 'ling' && c.buds < BLOOM.cost && best.v.buds >= BLOOM.cost ? `，还凑满 ${BLOOM.cost} 盏芽灯，回合结束会自动开花再加格挡` : ''}。这回合的失血会从 ${now} 降到 ${best.v.after.loss}。` };
   },
   attack(run, c) {
     const k = c.hand.find(x => CARDS[x.id].type === 'attack' && needsTarget(CARDS[x.id]) && !playBlocked(run, x));
@@ -37,7 +43,7 @@ const FIGHT = {
     return c.color ? { at: '.colors', text: `风彩有 ${c.color} 点，会留到下回合。${spend ? `${quote(spend)}可以花掉它换来更多效果。` : '有些牌能花掉它，换来更多效果。'}攒起来一次用完，或分几次花，都可以。` } : null;
   },
   mail(run, c) {
-    const free = c.hand.filter(k => !mailBlocked(run, k)), dear = free.filter(k => playBlocked(run, k)).sort((a, b) => cardCost(b) - cardCost(a) || a.uid - b.uid)[0], k = dear || (c.energy <= 1 && free[0]);
+    const free = c.hand.filter(k => !mailBlocked(run, k)), dear = free.filter(k => playBlocked(run, k)).sort((a, b) => cardCost(b) - cardCost(a) || a.uid - b.uid)[0], k = dear || (c.energy <= 1 && free.find(x => !saves(run, c, x)));
     return k ? { at: '.mailbox', text: `${quote(k)}${dear ? '这回合打不出' : '要是不急着用'}，可以选中后“寄给明天”。寄信不花能量，每回合限 1 张，下回合必定回到手里。` } : null;
   },
   letter(run, c) {

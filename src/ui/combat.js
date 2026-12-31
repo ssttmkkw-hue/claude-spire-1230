@@ -293,10 +293,14 @@ export class CombatView {
       <div class="acts">${this.nowPlan()}${this.playPlan('打出', why, all, many)}<button class="btn mint plan" data-do="mail" ${noMail ? `disabled title="${noMail}"` : ''}><span>寄给明天</span>${post ? brief(post.after) : '<b>不能寄</b>'}</button></div>`;
   }
 
-  /** 引导只给目标套一圈光，不遮挡、不拦操作。 */
+  /** 引导只给目标套一圈光，不遮挡、不拦操作。点名的手牌若在屏幕外，换到新的一条时带到眼前一次，之后随玩家滑动。 */
   coach(lesson) {
     for (const el of $$('.coached', this.root)) el.classList.remove('coached');
-    if (lesson?.at) $(lesson.at, this.root)?.classList.add('coached');
+    if (!lesson) return;
+    const el = lesson.at && $(lesson.at, this.root);
+    el?.classList.add('coached');
+    if (el?.matches('.hand .card') && this.coachedAt !== lesson.at) el.scrollIntoView({ block: 'nearest', inline: 'center' });
+    this.coachedAt = lesson.at;
   }
 
   nowPlan() { return `<div class="plan now"><span>现在结束</span>${brief(this.seen)}</div>`; }

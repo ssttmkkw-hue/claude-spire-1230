@@ -39,17 +39,17 @@ for (const file of files) {
 }
 
 test('重放会指出最早的分歧：步号、动作、字段、数值与随机游标', () => {
-  const log = read('ling-plan-1003-win.json'), bend = f => { const l = structuredClone(log); f(l); return replay(l); };
+  const log = read('ling-plan-1002-win.json'), bend = f => { const l = structuredClone(log); f(l); return replay(l); };
   // 把第 41 步记录里的生命改掉，应当恰好停在第 41 步的生命字段。
-  let r = bend(l => { const s = l.steps[40].split('|'); s[2] = '1/70'; l.steps[40] = s.join('|'); });
-  assert.equal(r.ok, false); assert.equal(r.at.step, 41); assert.equal(r.at.field, '生命'); assert.equal(r.at.want, '1/70'); assert.deepEqual(r.at.action, log.actions[40]); assert.equal(Object.keys(r.at.rng).length, 7);
+  let r = bend(l => { const s = l.steps[40].split('|'); s[2] = '1/64'; l.steps[40] = s.join('|'); });
+  assert.equal(r.ok, false); assert.equal(r.at.step, 41); assert.equal(r.at.field, '生命'); assert.equal(r.at.want, '1/64'); assert.deepEqual(r.at.action, log.actions[40]); assert.equal(Object.keys(r.at.rng).length, 7);
   // 换掉一个动作：从那一步起不同。
   const i = log.actions.findIndex(a => a.type === 'mail'); r = bend(l => { l.actions[i] = { type: 'endTurn' }; });
   assert.equal(r.at.step, i + 1); assert.match(r.problem, /首次分歧/);
 });
 
 test('多余、缺失的动作和不符的规则版本都会报错', () => {
-  const log = read('lan-base-1001-lose.json'), bend = f => { const l = structuredClone(log); f(l); return replay(l).problem; };
+  const log = read('lan-step-1004-lose.json'), bend = f => { const l = structuredClone(log); f(l); return replay(l).problem; };
   assert.match(bend(l => { l.actions.push({ type: 'endTurn' }); l.steps.push('x'); l.count++; }), /多出 1 个动作/);
   assert.match(bend(l => { l.actions.push({ type: 'endTurn' }); }), /写明 \d+ 个动作，实际有/);
   assert.match(bend(l => { l.actions.pop(); l.steps.pop(); l.count--; }), /没有结束/);
@@ -62,6 +62,6 @@ test('多余、缺失的动作和不符的规则版本都会报错', () => {
 test('统计：四类结局互斥，决策上限会记成超限，最后一张终结牌也计入出牌峰值', () => {
   const stuck = drive(newRun({ seed: '1' }), run => (run.phase === 'charter' ? { type: 'charter', kind: 'gold' } : run.phase === 'combat' ? { type: 'dropPotion', slot: 0 } : decide(run)));
   assert.equal(stuck.end, 'error');
-  let last = null; const r = playRun('1003', { char: 'ling', watch: (a, was, now, ev) => { if (was.combat && !now.combat) last = { a, ev }; } });
+  let last = null; const r = playRun('1002', { char: 'ling', watch: (a, was, now, ev) => { if (was.combat && !now.combat) last = { a, ev }; } });
   assert.equal(r.end, 'win'); assert.equal(last.a.type === 'play' ? last.ev.some(e => e.t === 'play') : true, true);
 });

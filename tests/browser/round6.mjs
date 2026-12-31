@@ -169,6 +169,10 @@ try {
     await prefs(); await put(X.crowd()); await click('.hero .under'); await click('dialog .kw[data-term="中毒"]'); assert.match(await text('dialog'), /你：3 层，你下回合开始时失去 3 生命.*折帆雀：12 层/s); await snap('查词-中毒'); await click('dialog [data-do="back"]'); assert.equal(await text('dialog h2'), '岚沐'); await close(); assert.deepEqual(await load(), plain(X.crowd()));
     // 有力量、虚弱时，引导写的攻击数字与头顶一致。
     await prefs({ helped: false }); await put(X.crowd()); assert.equal(await tip(), 'intent'); assert.ok((await text('.coach')).includes(`攻击 ${await text('.foe .intent .atk b')}`), await text('.coach'));
+    // 点名的牌在屏幕外时要带到眼前：禾铃首战的格挡提示指向最后一张手牌。
+    const far = X.duo({ char: 'ling' }); far.combat.hand.sort((x, y) => (x.id === 'naphouse') - (y.id === 'naphouse')); far.combat.hand.at(-1).id = 'naphouse'; far.combat.buds = 1;
+    await prefs({ helped: false, seen: ['intent'] }); await put(far); assert.equal(await tip(), 'block'); await page.sleep(400);
+    const box = await page.eval('(() => { const r = document.querySelector(".hand .card.coached").getBoundingClientRect(); return [r.left, r.right, innerWidth]; })()'); assert.ok(box[0] >= -1 && box[1] <= box[2] + 1, `点名的牌在屏幕外：${box}`); await snap('引导-点名的牌');
     await prefs(); report.push(`引导按局面依次出现：${[...seen, ...later].filter((k, i, l) => l.indexOf(k) === i).join('、')}，可跳过与重看，局面不变；查词写明实际层数`);
   }
 

@@ -125,3 +125,19 @@ test('难度说明与数值一致', () => {
   eq(phaseLine({ maxHp: foeHp(ENEMIES.organship.hp, 'fair') }), Math.floor(ENEMIES.organship.hp / 2));
   for (const d of Object.values(DIFFS)) { if (d.atk) assert.ok(d.text.includes(`${Math.abs(d.atk)}`)); if (d.gold) assert.ok(d.text.includes(`${-d.gold}`)); }
 });
+
+test('故障上限：连锁过深或过长都整步撤回，局面与随机游标不变，之后照常寄信和结束回合', () => {
+  // 现有内容触发不到上限，用临时遗物造两种失控连锁：自己触发自己，以及一次触发里做太多事。
+  const make = (id, on) => { RELICS[id] = { id, name: '测试', rarity: 'common', text: '', on }; };
+  make('loopdeep', { played(x) { x.emit('played', { type: 'attack' }); } });
+  make('looplong', { played(x) { for (;;) x.block(1); } });
+  try {
+    for (const [id, word] of [['loopdeep', /过深/], ['looplong', /过长/]]) {
+      let run = enter('boss', 1); run.relics = [{ id }]; run.combat.hand[0].id = 'shuttle';
+      const before = structuredClone(run), r = act(run, { type: 'play', uid: run.combat.hand[0].uid, target: run.combat.enemies[0].uid });
+      eq(r.ok, false); eq(r.limit, true); assert.match(r.error, word); assert.match(r.error, /已撤回/); assert.deepEqual(r.run, before); assert.deepEqual(run, before); assert.deepEqual(r.ev, []);
+      run = ok(run, { type: 'mail', uid: run.combat.hand[1].uid }); run = ok(run, { type: 'endTurn' }); eq(run.combat.turn, 2);
+      const end = drive(before, () => ({ type: 'play', uid: before.combat.hand[0].uid, target: before.combat.enemies[0].uid })); eq(end.end, 'limit', '模拟器把它记成超限，不算战败');
+    }
+  } finally { delete RELICS.loopdeep; delete RELICS.looplong; }
+});
