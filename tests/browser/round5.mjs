@@ -265,7 +265,9 @@ try {
     for (const away of [false, true]) {
       const run = duo(), h = setHand(run, ['shuttle', 'sailknot', 'shuttle']); await put(run, { motion: 'std' }); await click(`.hand .card[data-uid="${h.sailknot}"]`); await click('.strip [data-do="confirm"]');
       const next = act(run, { type: 'play', uid: h.sailknot, target: run.combat.enemies[0].uid }).run; await rev(next.rev);
-      const p = await at('.end'); await page.eval('window.__end = document.querySelector(".end")'); await mouse('mousePressed', p, { buttons: 1 }); await page.wait('!window.__end.isConnected');
+      const p = await at('.end'); await page.eval('window.__end = document.querySelector(".end")'); await mouse('mousePressed', p, { buttons: 1 }); await page.wait('!window.__app.combat.playing');
+      // 第 8 轮起出牌不再重建这个按钮。这里手动换掉节点，继续核对按钮真被重画时的兜底。
+      assert.equal(await page.eval('window.__end.isConnected'), true, '动画收尾不重建结束回合'); await page.eval('window.__end.replaceWith(window.__end.cloneNode(true))');
       await mouse('mouseReleased', away ? [p[0], 200] : p); await page.sleep(300); await idle();
       assert.deepEqual(await load(), away ? next : act(next, { type: 'endTurn' }).run, away ? '松在别处不结束回合' : '结束回合恰好一次');
     }

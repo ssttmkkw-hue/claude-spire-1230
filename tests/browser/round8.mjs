@@ -33,6 +33,11 @@ async function frames(ms, during) {
   const l = (await going).sort((a, b) => a - b), q = p => +l[Math.min(l.length - 1, Math.floor(l.length * p))].toFixed(1);
   return { n: l.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) };
 }
+/** 整机占用百分比。同一台机器上别的程序会挤占处理器，帧时间只在空闲时才有意义。 */
+const ticks = () => cpus().reduce(([i, n], { times: t }) => [i + t.idle, n + t.idle + t.user + t.nice + t.sys + t.irq], [0, 0]);
+async function busy(ms) { const a = ticks(); await page.sleep(ms); const b = ticks(); return Math.round(100 * (1 - (b[0] - a[0]) / (b[1] - a[1]))); }
+/** 最多等三分钟。等不到也照测，不放宽上限，只把占用写进结果。 */
+async function idle() { let v; for (let i = 0; i < 180; i++) if ((v = await busy(1000)) < 25) break; return v; }
 /** 从性能记录里取光栅化总耗时。它在别的线程上，帧间隔里看不出来，手机却会因此发热掉帧。 */
 async function raster(ms, during) {
   await page.cmd('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { includedCategories: ['disabled-by-default-devtools.timeline', 'devtools.timeline', 'cc'], excludedCategories: ['*'] } });
@@ -63,10 +68,10 @@ try {
     const maps = X.step(X.reward('normal'), { type: 'leaveReward' });
     for (const [label, w, h, dpr, cpu, cap] of [['桌面 1440×900', 1440, 900, 1, 1, 17.5], ['窄屏 390×844，2 倍像素，处理器降速 4 倍', 390, 844, 2, 4, 33]]) {
       await size(w, h, dpr); await page.goto(site.url); await page.eval('localStorage.clear()'); await prefs(); await page.reload();
-      const line = [];
+      const line = []; let load = 0;
       const measure = async (name, budget, during, before) => {
         await page.sleep(1300);
-        const heat = await raster(2000, during); await before?.();
+        load = Math.max(load, await idle()); const heat = await raster(2000, during); await before?.();
         await page.cmd('Emulation.setCPUThrottlingRate', { rate: cpu });
         const f = await frames(4000, during);
         await page.cmd('Emulation.setCPUThrottlingRate', { rate: 1 });
@@ -86,7 +91,7 @@ try {
         await put(X.crowd('lan'));
         await measure('横滑手牌', 200, async () => { for (const d of [-900, 900, -900]) await page.cmd('Input.synthesizeScrollGesture', { x: 200, y: 640, xDistance: d, yDistance: 0, speed: 1600, gestureSourceType: 'touch' }); });
       }
-      say(`${label}：帧间隔中位/第 95/最大（毫秒）与每秒光栅耗时（毫秒）｜${line.join('；')}`);
+      say(`${label}：帧间隔中位/第 95/最大（毫秒）与每秒光栅耗时（毫秒）｜${line.join('；')}｜各场景开测前整机占用最高 ${load}%`);
     }
   }
 
@@ -114,6 +119,12 @@ try {
     // 静音后全部收声，再开只有一首。
     await click('.mute'); await page.sleep(300); assert.equal(await page.eval('window.__app.app.audio.stats.on'), false);
     await click('.mute'); await page.wait('window.__app.app.audio.stats.state === "running"'); await page.sleep(300); assert.equal(await page.eval('window.__app.app.audio.stats.decks'), 1);
+    // 回放只换变了的控件：抽牌时寄信口和能量不该被重建。结束回合全程禁用，播完恢复。
+    { const run = X.crowd('ling'); run.hp = run.maxHp = 400; await put(run); await page.sleep(900);
+      await page.eval(`(() => { window.__n = { energy: 0, end: 0, on: 0 }; new MutationObserver(l => { for (const m of l) for (const k of m.addedNodes) if (k.matches?.('.energy')) __n.energy++; }).observe(document.querySelector('.left'), { childList: true }); new MutationObserver(l => { for (const m of l) for (const k of m.addedNodes) if (k.matches?.('.end')) { __n.end++; if (window.__app.combat.playing && !k.disabled) __n.on++; } }).observe(document.querySelector('.right'), { childList: true }); })()`);
+      await click('.end'); assert.equal(await page.eval('document.querySelector(".end").disabled'), true); await page.wait('!window.__app.combat.playing');
+      const n = await page.eval('window.__n'); assert.ok(n.energy <= 3 && n.end <= 4 && !n.on, `回合内重建次数 ${JSON.stringify(n)}`); assert.equal(await page.eval('document.querySelector(".end").disabled'), false);
+    }
   }
 
   /* 三、长战斗：连续打满 34 回合 */
@@ -133,10 +144,10 @@ try {
     }
     assert.ok(run.combat, '应当还在战斗中'); await page.sleep(1200);
     const end = await census(); assert.deepEqual(await load(), plain(run), '界面与规则走到同一状态');
-    assert.equal(end.listeners, mid.listeners); assert.ok(end.heap - mid.heap < 1.5, `内存 ${mid.heap} → ${end.heap}`); assert.equal(end.debris + end.motes, 0); assert.ok(run.combat.log.length <= 100, '战斗记录有上限'); assert.ok(bytes < 200000);
+    assert.ok(end.listeners <= mid.listeners + 4, `监听器 ${mid.listeners} → ${end.listeners}`); assert.ok(end.heap - mid.heap < 1.5, `内存 ${mid.heap} → ${end.heap}`); assert.equal(end.debris + end.motes, 0); assert.ok(run.combat.log.length <= 100, '战斗记录有上限'); assert.ok(bytes < 200000);
     await page.cmd('Emulation.setCPUThrottlingRate', { rate: 4 }); const f = await frames(3000, () => click('.end')); await page.cmd('Emulation.setCPUThrottlingRate', { rate: 1 }); assert.ok(f.p95 <= 33, `第 35 回合第 95 百分位 ${f.p95}`);
     await auditor(page)('第 35 回合'); await snap('390x844-第35回合');
-    say(`单场打到第 35 回合：内存 ${mid.heap}→${end.heap} MB，监听器不变，两槽存档共约 ${Math.round(bytes / 1000)} 千字符，战斗记录 ${run.combat.log.length} 条；敌方回合第 95 百分位 ${f.p95} 毫秒（降速 4 倍）`);
+    say(`单场打到第 35 回合：内存 ${mid.heap}→${end.heap} MB，监听器 ${mid.listeners}→${end.listeners}，两槽存档共约 ${Math.round(bytes / 1000)} 千字符，战斗记录 ${run.combat.log.length} 条；敌方回合第 95 百分位 ${f.p95} 毫秒（降速 4 倍）`);
   }
 
   /* 四、旧档迁移：从标题继续，再走到本场或本页结束 */

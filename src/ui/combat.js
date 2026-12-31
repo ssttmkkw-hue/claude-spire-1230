@@ -51,6 +51,14 @@ function brief(f, short = false) {
   return `<b class="loss">失去 ${f.loss}</b>${later && !short ? `<small class="later">开场再失 ${later}</small>` : ''}`;
 }
 
+/** 逐个控件比对，只换内容变了的那几个。回放时每条事件都会走到这里，整块重写会让手机反复重排。 */
+function patch(box, parts) {
+  const html = parts.filter(Boolean), old = box._parts || [];
+  if (old.length !== html.length) box.innerHTML = html.join('');
+  else html.forEach((h, i) => { if (h !== old[i]) box.children[i].outerHTML = h; });
+  box._parts = html;
+}
+
 export class CombatView {
   constructor(root, app) {
     this.root = root;
@@ -145,9 +153,12 @@ export class CombatView {
     this.level();
   }
 
-  /** 状态签行数不同也要踩在同一条线上：按最高的一份补齐信息区。 */
+  /** 状态签行数不同也要踩在同一条线上：按最高的一份补齐信息区。量高度会强制重排，影响高度的内容没变就不量。 */
   level() {
     const stage = $('.stage', this.root), under = $$('.actor:not(.gone) .under', this.root);
+    const key = [innerWidth, innerHeight, ...under.map(u => [u.closest('.actor').className, $('.fname', u)._html, $('.chips', u)._html, $('.shield', u).className].join('|'))].join('|');
+    if (stage._level === key) return;
+    stage._level = key;
     stage.style.removeProperty('--under');
     stage.style.setProperty('--under', `${Math.max(...under.map(u => u.offsetHeight))}px`);
   }
@@ -222,16 +233,18 @@ export class CombatView {
   renderSides() {
     const { res } = this, run = this.face, c = this.view, { cap } = res, have = c[res.key], blooming = res.key === 'buds' && have >= BLOOM.cost;
     const canMail = !c.envelope && !c.t.mailed;
-    $('.left', this.root).innerHTML = `
-      <div class="energy" title="能量" aria-label="能量 ${c.energy}${c.next.energy ? `，下回合多 ${c.next.energy}` : ''}"><b>${c.energy}</b><span>${c.next.energy ? `下回合+${c.next.energy}` : '能量'}</span></div>
-      <button class="colors ${res.key}${blooming ? ' ripe' : ''}" data-do="term" data-term="${res.name}" aria-label="${res.name} ${have}/${cap}${blooming ? '，回合结束时会自动开花' : ''}"><span class="pips">${Array.from({ length: cap }, (_, i) => `<i class="${i < have ? 'on' : ''}" style="--h:${i}"></i>`).join('')}</span><b>${res.name} ${have}/${cap}${blooming ? '<small>回合末开花</small>' : ''}</b></button>
-      <button class="mailbox${c.envelope ? ' full' : ''}${this.sel?.uid && canMail && !c.pending ? ' ready' : ''}" data-do="mail" aria-label="${c.envelope ? `信封里是${CARDS[c.envelope.id].name}，下回合回到手里` : canMail ? '寄出选中的牌' : '本回合已寄过信'}">${icon('letter')}<span>${c.envelope ? `<b>${CARDS[c.envelope.id].name}</b><small>明天回手${(c.n.receives + 1) % 2 === 0 ? '，减 1 费' : ''}<br>新抽 ${Math.max(0, drawQuota(run, c.turn + 1) - 1) + c.next.draw} 张</small>` : `<b>${canMail ? '寄给明天' : '今日已寄'}</b><small>${(c.n.receives + 1) % 2 === 0 ? '下封减 1 费' : '下封不减费'}</small>`}</span></button>`;
+    patch($('.left', this.root), [
+      `<div class="energy" title="能量" aria-label="能量 ${c.energy}${c.next.energy ? `，下回合多 ${c.next.energy}` : ''}"><b>${c.energy}</b><span>${c.next.energy ? `下回合+${c.next.energy}` : '能量'}</span></div>`,
+      `<button class="colors ${res.key}${blooming ? ' ripe' : ''}" data-do="term" data-term="${res.name}" aria-label="${res.name} ${have}/${cap}${blooming ? '，回合结束时会自动开花' : ''}"><span class="pips">${Array.from({ length: cap }, (_, i) => `<i class="${i < have ? 'on' : ''}" style="--h:${i}"></i>`).join('')}</span><b>${res.name} ${have}/${cap}${blooming ? '<small>回合末开花</small>' : ''}</b></button>`,
+      `<button class="mailbox${c.envelope ? ' full' : ''}${this.sel?.uid && canMail && !c.pending ? ' ready' : ''}" data-do="mail" aria-label="${c.envelope ? `信封里是${CARDS[c.envelope.id].name}，下回合回到手里` : canMail ? '寄出选中的牌' : '本回合已寄过信'}">${icon('letter')}<span>${c.envelope ? `<b>${CARDS[c.envelope.id].name}</b><small>明天回手${(c.n.receives + 1) % 2 === 0 ? '，减 1 费' : ''}<br>新抽 ${Math.max(0, drawQuota(run, c.turn + 1) - 1) + c.next.draw} 张</small>` : `<b>${canMail ? '寄给明天' : '今日已寄'}</b><small>${(c.n.receives + 1) % 2 === 0 ? '下封减 1 费' : '下封不减费'}</small>`}</span></button>`,
+    ]);
     const left = playLimit(run) - c.t.plays;
-    $('.right', this.root).innerHTML = `
-      <div class="piles"><button data-do="pile" data-pile="draw" aria-label="抽牌堆 ${c.draw.length} 张">抽 <b>${c.draw.length}</b></button><button data-do="pile" data-pile="discard" aria-label="弃牌堆 ${c.discard.length} 张">弃 <b>${c.discard.length}</b></button><button data-do="pile" data-pile="exhaust" aria-label="消耗牌堆 ${c.exhaust.length} 张">耗 <b>${c.exhaust.length}</b></button><button data-do="log" aria-label="战斗记录">记录</button></div>
-      <button class="fan" data-do="hand" aria-label="展开手牌，看完整牌面">展开手牌</button>
-      ${left <= 5 ? `<small class="limit">本回合还能打 ${left} 张</small>` : ''}
-      <button class="btn end" data-do="endTurn" ${this.playing?.blocking ? 'disabled' : ''}><b>结束回合</b><small>第 ${c.turn} 回合</small></button>`;
+    patch($('.right', this.root), [
+      `<div class="piles"><button data-do="pile" data-pile="draw" aria-label="抽牌堆 ${c.draw.length} 张">抽 <b>${c.draw.length}</b></button><button data-do="pile" data-pile="discard" aria-label="弃牌堆 ${c.discard.length} 张">弃 <b>${c.discard.length}</b></button><button data-do="pile" data-pile="exhaust" aria-label="消耗牌堆 ${c.exhaust.length} 张">耗 <b>${c.exhaust.length}</b></button><button data-do="log" aria-label="战斗记录">记录</button></div>`,
+      `<button class="fan" data-do="hand" aria-label="展开手牌，看完整牌面">展开手牌</button>`,
+      left <= 5 && `<small class="limit">本回合还能打 ${left} 张</small>`,
+      `<button class="btn end" data-do="endTurn" ${this.playing?.blocking ? 'disabled' : ''}><b>结束回合</b><small>第 ${c.turn} 回合</small></button>`,
+    ]);
   }
 
   lossText(f, prefix) {
@@ -460,7 +473,7 @@ export class CombatView {
       p.at = i;
       this.renderSides();
     }
-    if (blocking) $('.right .end', this.root)?.setAttribute('disabled', '');
+    if (blocking) this.renderSides();
     this.tally();
     for (; i < ev.length; i++) {
       p.i = i;
