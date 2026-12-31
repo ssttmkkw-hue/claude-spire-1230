@@ -1,5 +1,7 @@
 // 浏览器回归：全部操作通过真实坐标点按完成，状态从存档读取，并与纯规则回放对照。
-// 用法：node tests/browser/run.mjs [截图目录] [--fast]    --fast 跳过六段整局航行，只查交互与布局
+// 用法：node tests/browser/run.mjs [截图目录] [--fast]    --fast 跳过整局航行，只查交互与布局
+// 分段：环境变量 ONLY=1,4 只跑某几段。1、2 桌面两角色胜局，3 竖屏战败重开，4 竖屏岚沐胜局，5 横屏禾铃胜局，6 桌面战败重开，
+// 7 交互、存档与边界，8 桌面布局，9 竖屏布局，10 横屏布局
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,7 @@ import { auditor } from './audit.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const fast = process.argv.includes('--fast'), shots = process.argv.slice(2).find(a => !a.startsWith('--'));
+const only = process.env.ONLY?.split(',').map(Number), on = n => (only ? only.includes(n) : !fast || n > 6);
 if (shots) await mkdir(shots, { recursive: true });
 const site = await serve(root), page = await launch();
 const load = () => page.eval('__run()');
@@ -62,11 +65,15 @@ async function drive(run, { label, choose = decide, until = () => false, calmAft
   return { run, n };
 }
 
+/** 边界局面直接写入，之后的操作仍走界面。 */
+const put = async r => { await page.eval(`__put(${JSON.stringify(r)})`); await page.reload(); await click('[data-do="continue"]'); };
+const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
+
 const report = [];
 try {
   let run;
-  if (!fast) {
   // 一、桌面鼠标：从空存档走完三幕胜局，途中刷新续玩。
+  if (on(1)) {
   await page.size(1440, 900);
   const seed = process.env.WIN_SEED || '1012';
   const win = await drive(await start(seed), { label: 'desk', calmAfter: 90 });
@@ -76,15 +83,20 @@ try {
   await page.reload();
   assert.ok(await page.eval('!document.body.textContent.includes("继续航程")'), '终局后不能再继续');
   report.push(`桌面三幕胜局：种子 ${seed}，${win.n} 步，生命 ${win.run.hp}/${win.run.maxHp}`);
+  }
 
   // 禾铃同样从选角开始，打完三幕。
+  if (on(2)) {
+  await page.size(1440, 900);
   const ling = await drive(await start(process.env.LING_SEED || '1004', 'ling'), { label: 'desk-ling', calmAfter: 120 });
   assert.equal(ling.run.result, 'win');
   await page.wait('document.querySelector(".over.win")'); await audit('desk-ling-over'); await snap('desk-ling-over');
   assert.ok(await page.eval('document.querySelector(".sign").textContent.includes("禾铃")'));
   report.push(`桌面禾铃三幕胜局：种子 ${ling.run.seed}，${ling.n} 步，生命 ${ling.run.hp}/${ling.run.maxHp}`);
+  }
 
   // 二、竖屏触屏：只结束回合直到失败，再用同一种子重开并打一场。
+  if (on(3)) {
   await page.size(390, 844, true);
   run = await start('5');
   const lose = await drive(run, { label: 'lose', choose: r => (r.phase === 'combat' ? { type: 'endTurn' } : decide(r)) });
@@ -108,25 +120,27 @@ try {
   const sprout = await drive(run, { label: 'phone-ling', until: r => r.act > 1 });
   assert.equal(sprout.run.act, 2);
   report.push(`竖屏禾铃战败后同种重开，再走完第一幕：${sprout.n} 步`);
+  }
 
   // 手机也各走完一整条三幕胜局：岚沐竖屏、禾铃横屏，全程单指点按。
-  for (const [char, sd, w, h] of [['lan', '1012', 390, 844], ['ling', '1004', 844, 390]]) {
+  for (const [char, sd, w, h] of [on(4) && ['lan', '1012', 390, 844], on(5) && ['ling', '1004', 844, 390]].filter(Boolean)) {
     await page.size(w, h, true);
     const full = await drive(await start(sd, char), { label: `touch-${char}`, calmAfter: 1 });
     assert.equal(full.run.result, 'win'); await page.wait('document.querySelector(".over.win")'); await audit(`touch-${char}-over`);
     report.push(`${w}×${h} 触屏三幕胜局：${char === 'lan' ? '岚沐' : '禾铃'}，种子 ${sd}，${full.n} 步，生命 ${full.run.hp}/${full.run.maxHp}`);
   }
   // 桌面战败后同种重开。
+  if (on(6)) {
   await page.size(1280, 720);
   const sunk = await drive(await start('5', 'ling'), { label: 'desk-lose', choose: r => (r.phase === 'combat' && !r.combat.pending ? { type: 'endTurn' } : decide(r)), calmAfter: 1 });
   assert.equal(sunk.run.result, 'lose'); await page.wait('document.querySelector(".over.lose")'); await click('[data-do="retry"]'); await page.wait('document.querySelector(".mapscreen")');
   run = await load(); assert.deepEqual([run.char, run.seed, run.hp, run.result], ['ling', '5', CHARACTERS.ling.hp, null]); await drive(run, { label: 'desk-again', until: r => r.phase === 'reward' });
   report.push(`桌面战败后同种重开：第 ${sunk.run.floor} 层失败，重开后打赢第一场`);
-
   }
-  await page.size(390, 844, true);
 
   // 三、连点与刷新。
+  if (on(7)) {
+  await page.size(390, 844, true);
   run = (await drive(await start('8'), { label: 'x', until: r => r.phase === 'combat' })).run;
   const rev0 = run.rev;
   await page.sleep(400);
@@ -170,7 +184,6 @@ try {
   report.push('双标签页：旧页拒写、重新读取后继续、结算后不能复活：通过');
 
   // 药水满槽替换、取消交易、买风瓶、丢弃：边界局面直接写入，操作仍走界面。
-  const put = async r => { await page.eval(`__put(${JSON.stringify(r)})`); await page.reload(); await click('[data-do="continue"]'); };
 
   // 每张牌的原版与升级版、每瓶药水都真的选中一次：说明栏要写出推演，打出键要在。
   {
@@ -198,7 +211,6 @@ try {
     report.push(`逐张选中：牌 ${cards} 次、药水 ${vials} 次，都有推演和打出键，生成临时牌的两张实打通过`); await page.size(390, 844, true);
   }
 
-  const enter = (type, act_, floor, ids) => { const r = newRun({ seed: '8' }); r.act = act_; r.phase = 'map'; r.map = templateMap(act_); r.events = ids || EVENT_LIST.filter(e => e.act === act_).map(e => e.id); const to = r.map.nodes.find(n => n.type === type && (!floor || n.floor === floor)); r.at = r.map.nodes.find(n => n.next.includes(to.id)).id; r.gold = 200; r.potions = ['honeydew', 'silverfizz']; return act(r, { type: 'travel', node: to.id }).run; };
   run = enter('shop', 1);
   await put(run);
   await click('[data-do="buyPotion"][data-index="0"]'); await audit('满槽替换');
@@ -341,9 +353,10 @@ try {
     assert.equal(await page.eval('__disk()'), text, `${name}：原文保留`);
   }
   report.push('损坏存档：标题页无异常，不执行存档文字，原文保留：通过');
+  }
 
   // 五、各视口布局。
-  for (const [w, h, touch] of [[1440, 900], [1280, 720], [360, 800, true], [390, 844, true], [844, 390, true], [740, 360, true]]) {
+  for (const [w, h, touch] of [...(on(8) ? [[1440, 900], [1280, 720]] : []), ...(on(9) ? [[360, 800, true], [390, 844, true]] : []), ...(on(10) ? [[844, 390, true], [740, 360, true]] : [])]) {
     await page.size(w, h, touch);
     const name = `${w}x${h}`;
     await start('1000');
@@ -432,7 +445,7 @@ try {
     await put(enter('shop', 1)); await audit(`${name}-商店`); await snap(`${name}-shop`);
     await put(enter('event', 3, 0, ['returnticket'])); await audit(`${name}-事件`); await snap(`${name}-event`);
   }
-  report.push('六种视口的标题、双角色选角、全部牌面、禾铃双敌与续选、委托、航线、双敌满手战斗、卡牌与敌人详情、遗物、首领奖励、商店、事件、菜单与小抄：无溢出、无遮挡');
+  if (on(8) || on(9) || on(10)) report.push(`${['桌面', '竖屏', '横屏'].filter((_, i) => on(8 + i)).join('、')}视口的标题、双角色选角、全部牌面、禾铃双敌与续选、委托、航线、双敌满手战斗、卡牌与敌人详情、遗物、首领奖励、商店、事件、菜单与小抄：无溢出、无遮挡`);
 
   const outside = page.requests.filter(u => !u.startsWith(site.url) && !u.startsWith('data:') && u !== 'about:blank');
   assert.deepEqual(outside, [], '零站外请求');

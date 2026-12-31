@@ -1,6 +1,6 @@
 // 非战斗界面，全部由状态直接生成。
 import { CHARACTERS } from '../data/cards.js';
-import { ENEMIES, ENEMY_LIST } from '../data/enemies.js';
+import { ENEMY_LIST } from '../data/enemies.js';
 import { EVENTS } from '../data/events.js';
 import { CHARTERS, CHARTER_FLOOR, NODE } from '../data/acts.js';
 import { DIFFS, startGold } from '../data/diffs.js';
@@ -202,4 +202,3 @@ export function over(run, meta) {
       <h2>牌组 ${run.deck.length} 张</h2><div class="cards mini">${sortDeck(run.deck).map(c => cardHtml(c)).join('')}</div>
     </section></div></main>`;
 }
-export const lastNode = run => run.path.at(-1);
